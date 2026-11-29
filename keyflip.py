@@ -50,6 +50,30 @@ def convert(text: str) -> str:
 _CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'KeyFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
 DEFAULT_HOTKEY = 'ctrl+shift+backslash'
+FALLBACK_HOTKEY = 'ctrl+shift+f'
+
+# Символы которые keyboard library не понимает как имена клавиш
+_KEY_ALIASES: dict[str, str] = {
+    '\\': 'backslash',
+    '/':  'slash',
+    '`':  'grave',
+    ' ':  'space',
+    '.':  'period',
+    ',':  'comma',
+    ';':  'semicolon',
+    "'":  'apostrophe',
+    '[':  'left bracket',
+    ']':  'right bracket',
+    '=':  'equal',
+    '-':  'minus',
+}
+
+
+def sanitize_hotkey(hk: str) -> str:
+    """Нормализует строку хоткея: убирает пустые части, заменяет символы на имена."""
+    parts = [p.strip() for p in hk.split('+') if p.strip()]
+    parts = [_KEY_ALIASES.get(p, p) for p in parts]
+    return '+'.join(parts) if parts else FALLBACK_HOTKEY
 
 
 def load_config() -> dict:
@@ -107,14 +131,20 @@ def on_hotkey() -> None:
 
 def register_hotkey(hk: str) -> None:
     global _hk_handle, CURRENT_HOTKEY
+    hk = sanitize_hotkey(hk)
     if _hk_handle is not None:
         try:
             keyboard.remove_hotkey(_hk_handle)
         except Exception:
             pass
         _hk_handle = None
-    _hk_handle    = keyboard.add_hotkey(hk, on_hotkey, suppress=True)
-    CURRENT_HOTKEY = hk
+    try:
+        _hk_handle    = keyboard.add_hotkey(hk, on_hotkey, suppress=True)
+        CURRENT_HOTKEY = hk
+    except Exception as exc:
+        print(f'[KeyFlip] invalid hotkey "{hk}": {exc} — using {FALLBACK_HOTKEY}')
+        _hk_handle    = keyboard.add_hotkey(FALLBACK_HOTKEY, on_hotkey, suppress=True)
+        CURRENT_HOTKEY = FALLBACK_HOTKEY
 
 # ---------------------------------------------------------------------------
 # Диалог смены горячей клавиши
@@ -171,6 +201,7 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
                 return
 
             # Только комбинации с хотя бы одним не-модификаторным ключом
+            hk = sanitize_hotkey(hk)
             non_mods = [p for p in hk.split('+') if p not in _IGNORE_KEYS]
             if not non_mods:
                 continue
