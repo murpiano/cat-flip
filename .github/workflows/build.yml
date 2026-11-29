@@ -23,7 +23,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install keyboard pyperclip pystray Pillow pyinstaller
+        run: pip install pynput pyperclip pystray Pillow pyinstaller
 
       - name: Generate icon
         run: python generate_icon.py
@@ -38,10 +38,9 @@ jobs:
             --name keyFlip `
             --icon icon.ico `
             --hidden-import pystray._win32 `
+            --hidden-import pynput.keyboard._win32 `
+            --hidden-import pynput.mouse._win32 `
             --hidden-import PIL._imaging `
-            --hidden-import PIL.Image `
-            --hidden-import PIL.ImageDraw `
-            --hidden-import PIL.ImageFont `
             keyflip.py
 
       - name: Upload artifact

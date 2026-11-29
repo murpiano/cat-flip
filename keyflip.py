@@ -6,9 +6,10 @@ import json
 import os
 import time
 import threading
+import ctypes
 
-import keyboard
 import pyperclip
+from pynput import keyboard as _kb
 from pystray import Icon, Menu, MenuItem
 from PIL import Image, ImageDraw, ImageFont
 
@@ -26,11 +27,10 @@ EN_TO_RU: dict[str, str] = {}
 for _e, _r in zip(_EN_LOWER, _RU_LOWER): EN_TO_RU[_e] = _r
 for _e, _r in zip(_EN_UPPER, _RU_UPPER): EN_TO_RU[_e] = _r
 EN_TO_RU.update(_SPECIAL)
-
 RU_TO_EN: dict[str, str] = {v: k for k, v in EN_TO_RU.items() if ord(v) > 127}
 
 # ---------------------------------------------------------------------------
-# Конвертация
+# Конвертация текста
 # ---------------------------------------------------------------------------
 
 def detect_direction(text: str) -> str:
@@ -49,31 +49,8 @@ def convert(text: str) -> str:
 
 _CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'KeyFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
-DEFAULT_HOTKEY = 'ctrl+shift+backslash'
-FALLBACK_HOTKEY = 'ctrl+shift+f'
-
-# Символы которые keyboard library не понимает как имена клавиш
-_KEY_ALIASES: dict[str, str] = {
-    '\\': 'backslash',
-    '/':  'slash',
-    '`':  'grave',
-    ' ':  'space',
-    '.':  'period',
-    ',':  'comma',
-    ';':  'semicolon',
-    "'":  'apostrophe',
-    '[':  'left bracket',
-    ']':  'right bracket',
-    '=':  'equal',
-    '-':  'minus',
-}
-
-
-def sanitize_hotkey(hk: str) -> str:
-    """Нормализует строку хоткея: убирает пустые части, заменяет символы на имена."""
-    parts = [p.strip() for p in hk.split('+') if p.strip()]
-    parts = [_KEY_ALIASES.get(p, p) for p in parts]
-    return '+'.join(parts) if parts else FALLBACK_HOTKEY
+DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
+FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
 
 def load_config() -> dict:
@@ -90,19 +67,110 @@ def save_config(data: dict) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 # ---------------------------------------------------------------------------
-# Хоткей → конвертация
+# Симуляция клавиш через Windows API (без keyboard-библиотеки)
 # ---------------------------------------------------------------------------
 
-_hk_handle = None
-_tray_icon: 'Icon | None' = None
+_u32 = ctypes.windll.user32
+
+
+def _key(vk: int, up: bool = False) -> None:
+    _u32.keybd_event(vk, 0, 2 if up else 0, 0)
+
+
+def _send_ctrl_c() -> None:
+    _key(0x11); _key(0x43); _key(0x43, up=True); _key(0x11, up=True)
+
+
+def _send_ctrl_v() -> None:
+    _key(0x11); _key(0x56); _key(0x56, up=True); _key(0x11, up=True)
+
+# ---------------------------------------------------------------------------
+# Маппинг внутреннего формата хоткея → pynput формат
+# ---------------------------------------------------------------------------
+
+_TO_PYNPUT: dict[str, str] = {
+    'ctrl': '<ctrl>', 'shift': '<shift>', 'alt': '<alt>',
+    'backslash': '\\', 'slash': '/', 'period': '.', 'comma': ',',
+    'equal': '=', 'minus': '-',
+    'bracketleft': '[', 'bracketright': ']',
+    'semicolon': ';', 'apostrophe': "'", 'grave': '`',
+    'space': '<space>', 'tab': '<tab>', 'enter': '<enter>',
+    'esc': '<esc>', 'escape': '<esc>',
+    'delete': '<delete>', 'insert': '<insert>',
+    'home': '<home>', 'end': '<end>',
+    'page_up': '<page_up>', 'page_down': '<page_down>',
+    'left': '<left>', 'right': '<right>', 'up': '<up>', 'down': '<down>',
+    'pause': '<pause>', 'print_screen': '<print_screen>',
+    **{f'f{i}': f'<f{i}>' for i in range(1, 13)},
+}
+
+# VK codes → внутренние имена (для диалога)
+_VK_NAME: dict[int, str] = {
+    0xDC: 'backslash', 0xBF: 'slash', 0xBE: 'period', 0xBC: 'comma',
+    0xBB: 'equal',     0xBD: 'minus',
+    0xDB: 'bracketleft', 0xDD: 'bracketright',
+    0xBA: 'semicolon', 0xDE: 'apostrophe', 0xC0: 'grave',
+    0x13: 'pause',   0x2C: 'print_screen',
+    0x2D: 'insert',  0x2E: 'delete',
+    0x24: 'home',    0x23: 'end',
+    0x21: 'page_up', 0x22: 'page_down',
+    0x25: 'left',    0x26: 'up', 0x27: 'right', 0x28: 'down',
+}
+
+
+def to_pynput(internal: str) -> str:
+    """'ctrl+shift+backslash' → '<ctrl>+<shift>+\\'"""
+    parts = []
+    for p in internal.lower().split('+'):
+        mapped = _TO_PYNPUT.get(p)
+        parts.append(mapped if mapped is not None else (p if len(p) == 1 else f'<{p}>'))
+    return '+'.join(parts)
+
+# ---------------------------------------------------------------------------
+# Регистрация глобального хоткея через pynput
+# ---------------------------------------------------------------------------
+
+_hk_listener: '_kb.GlobalHotKeys | None' = None
 CURRENT_HOTKEY: str = DEFAULT_HOTKEY
 
 
+def on_hotkey() -> None:
+    threading.Thread(target=flip, daemon=True).start()
+
+
+def register_hotkey(internal: str) -> None:
+    global _hk_listener, CURRENT_HOTKEY
+
+    if _hk_listener is not None:
+        try:
+            _hk_listener.stop()
+        except Exception:
+            pass
+        _hk_listener = None
+
+    for hk in (internal, FALLBACK_HOTKEY, 'ctrl+shift+f9'):
+        pynput_hk = to_pynput(hk)
+        try:
+            lst = _kb.GlobalHotKeys({pynput_hk: on_hotkey})
+            lst.start()
+            _hk_listener = lst
+            CURRENT_HOTKEY = hk
+            print(f'[KeyFlip] hotkey registered: {pynput_hk}')
+            return
+        except Exception as exc:
+            print(f'[KeyFlip] hotkey "{pynput_hk}" failed: {exc}')
+
+    print('[KeyFlip] WARNING: could not register any hotkey')
+
+# ---------------------------------------------------------------------------
+# Конвертация по хоткею
+# ---------------------------------------------------------------------------
+
 def flip() -> None:
     try:
-        saved    = pyperclip.paste() or ''
-        keyboard.send('ctrl+c')
-        time.sleep(0.15)
+        saved = pyperclip.paste() or ''
+        _send_ctrl_c()
+        time.sleep(0.2)
         selected = pyperclip.paste() or ''
 
         if not selected.strip() or selected == saved:
@@ -114,57 +182,94 @@ def flip() -> None:
 
         pyperclip.copy(result)
         time.sleep(0.05)
-        keyboard.send('ctrl+v')
+        _send_ctrl_v()
 
         def _restore():
-            time.sleep(1.0)
+            time.sleep(1.5)
             pyperclip.copy(saved)
         threading.Thread(target=_restore, daemon=True).start()
 
     except Exception as exc:
-        print(f'[KeyFlip] ошибка: {exc}')
-
-
-def on_hotkey() -> None:
-    threading.Thread(target=flip, daemon=True).start()
-
-
-def register_hotkey(hk: str) -> None:
-    global _hk_handle, CURRENT_HOTKEY
-    hk = sanitize_hotkey(hk)
-    if _hk_handle is not None:
-        try:
-            keyboard.remove_hotkey(_hk_handle)
-        except Exception:
-            pass
-        _hk_handle = None
-    try:
-        _hk_handle    = keyboard.add_hotkey(hk, on_hotkey, suppress=True)
-        CURRENT_HOTKEY = hk
-    except Exception as exc:
-        print(f'[KeyFlip] invalid hotkey "{hk}": {exc} — using {FALLBACK_HOTKEY}')
-        _hk_handle    = keyboard.add_hotkey(FALLBACK_HOTKEY, on_hotkey, suppress=True)
-        CURRENT_HOTKEY = FALLBACK_HOTKEY
+        print(f'[KeyFlip] flip error: {exc}')
 
 # ---------------------------------------------------------------------------
-# Диалог смены горячей клавиши
+# Захват нового хоткея через pynput (для диалога)
 # ---------------------------------------------------------------------------
 
-_IGNORE_KEYS = frozenset({
-    'ctrl', 'shift', 'alt',
-    'left ctrl', 'right ctrl',
-    'left shift', 'right shift',
-    'left alt', 'right alt',
-    'left windows', 'right windows',
+_MODS_SET = frozenset({
+    _kb.Key.ctrl, _kb.Key.ctrl_l, _kb.Key.ctrl_r,
+    _kb.Key.shift, _kb.Key.shift_l, _kb.Key.shift_r,
+    _kb.Key.alt, _kb.Key.alt_l, _kb.Key.alt_r,
 })
 
+_MOD_NAME = {
+    _kb.Key.ctrl: 'ctrl', _kb.Key.ctrl_l: 'ctrl', _kb.Key.ctrl_r: 'ctrl',
+    _kb.Key.shift: 'shift', _kb.Key.shift_l: 'shift', _kb.Key.shift_r: 'shift',
+    _kb.Key.alt: 'alt', _kb.Key.alt_l: 'alt', _kb.Key.alt_r: 'alt',
+}
+
+
+def _key_to_internal(key) -> 'str | None':
+    if isinstance(key, _kb.KeyCode):
+        vk = key.vk
+        if vk is None:
+            return key.char.lower() if key.char else None
+        if 0x41 <= vk <= 0x5A:        # A-Z
+            return chr(vk + 32)
+        if 0x30 <= vk <= 0x39:        # 0-9
+            return chr(vk)
+        if 0x70 <= vk <= 0x7B:        # F1-F12
+            return f'f{vk - 0x6F}'
+        return _VK_NAME.get(vk)
+    elif isinstance(key, _kb.Key):
+        n = key.name.lower()
+        for s in ('_l', '_r'):
+            if n.endswith(s):
+                n = n[:-2]
+        return None if n in ('ctrl', 'shift', 'alt', 'cmd') else n
+    return None
+
+
+def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
+    """Слушает клавиши, вызывает update_cb(combo_str) при нажатии."""
+    held = set()
+
+    def on_press(key):
+        if stop_evt.is_set():
+            return False
+        mod = _MOD_NAME.get(key)
+        if mod:
+            held.add(mod)
+            return
+        name = _key_to_internal(key)
+        if name == 'esc':
+            update_cb(None)
+            return False
+        if name:
+            mods = [m for m in ('ctrl', 'shift', 'alt') if m in held]
+            update_cb('+'.join(mods + [name]))
+
+    def on_release(key):
+        if stop_evt.is_set():
+            return False
+        mod = _MOD_NAME.get(key)
+        if mod:
+            held.discard(mod)
+
+    with _kb.Listener(on_press=on_press, on_release=on_release) as lst:
+        stop_evt.wait()
+        lst.stop()
+
+# ---------------------------------------------------------------------------
+# Диалог смены горячей клавиши (tkinter)
+# ---------------------------------------------------------------------------
 
 def _run_hotkey_dialog(current: str) -> 'str | None':
     import tkinter as tk
 
-    new_hk      = [None]
-    previewed   = [current]
-    dialog_open = [True]
+    new_hk    = [None]
+    previewed = [current]
+    stop_evt  = threading.Event()
 
     root = tk.Tk()
     root.withdraw()
@@ -177,7 +282,6 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
 
     tk.Label(fr, text=f'Текущая: {current}', fg='#666', font=('Segoe UI', 9)
              ).grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 10))
-
     tk.Label(fr, text='Нажмите новое сочетание клавиш:', font=('Segoe UI', 10)
              ).grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
 
@@ -185,69 +289,54 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
     tk.Label(
         fr, textvariable=cap_var,
         font=('Consolas', 13, 'bold'), fg='#2980b9',
-        relief='groove', padx=14, pady=8, width=26, anchor='center',
-        bg='#f7f9fc',
+        relief='groove', padx=14, pady=8, width=26, anchor='center', bg='#f7f9fc',
     ).grid(row=2, column=0, columnspan=2, pady=(0, 16))
 
-    def _capture_loop():
-        while dialog_open[0]:
-            try:
-                hk = keyboard.read_hotkey(suppress=False)
-            except Exception:
-                break
+    def _update(combo):
+        if combo is None:   # Escape → cancel
+            stop_evt.set()
+            root.after(0, root.destroy)
+            return
+        previewed[0] = combo
+        root.after(0, lambda: cap_var.set(combo))
 
-            if hk.lower() == 'escape':
-                root.after(0, root.destroy)
-                return
-
-            # Только комбинации с хотя бы одним не-модификаторным ключом
-            hk = sanitize_hotkey(hk)
-            non_mods = [p for p in hk.split('+') if p not in _IGNORE_KEYS]
-            if not non_mods:
-                continue
-
-            previewed[0] = hk
-            root.after(0, lambda h=hk: cap_var.set(h))
-
-    threading.Thread(target=_capture_loop, daemon=True).start()
+    threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
 
     def _save():
-        new_hk[0]      = previewed[0]
-        dialog_open[0] = False
+        stop_evt.set()
+        new_hk[0] = previewed[0]
         root.destroy()
 
     def _cancel():
-        dialog_open[0] = False
+        stop_evt.set()
         root.destroy()
 
-    tk.Button(fr, text='Сохранить', command=_save,   width=13,
+    tk.Button(fr, text='Сохранить', command=_save, width=13,
               bg='#2980b9', fg='white', font=('Segoe UI', 10)
               ).grid(row=3, column=0, padx=6)
-    tk.Button(fr, text='Отмена',   command=_cancel, width=13,
+    tk.Button(fr, text='Отмена', command=_cancel, width=13,
               font=('Segoe UI', 10)
               ).grid(row=3, column=1, padx=6)
 
     root.update_idletasks()
-    sw = root.winfo_screenwidth()
-    sh = root.winfo_screenheight()
-    rw = root.winfo_reqwidth()
-    rh = root.winfo_reqheight()
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    rw, rh = root.winfo_reqwidth(), root.winfo_reqheight()
     root.geometry(f'+{(sw - rw) // 2}+{(sh - rh) // 2}')
     root.deiconify()
     root.mainloop()
     return new_hk[0]
 
 
-def open_hotkey_settings(icon: 'Icon', item) -> None:
+def open_hotkey_settings(icon: Icon, item) -> None:
     def _run():
-        global _hk_handle
-        # Снять хоткей на время диалога, чтобы не мешал capture
-        if _hk_handle is not None:
+        # Снять хоткей на время диалога
+        global _hk_listener
+        if _hk_listener is not None:
             try:
-                keyboard.remove_hotkey(_hk_handle)
+                _hk_listener.stop()
             except Exception:
                 pass
-            _hk_handle = None
+            _hk_listener = None
 
         new_hk = _run_hotkey_dialog(CURRENT_HOTKEY)
 
@@ -280,14 +369,13 @@ def _load_font(size: int) -> ImageFont.ImageFont:
 
 
 def create_icon() -> Image.Image:
-    sz   = 64
-    img  = Image.new('RGBA', (sz, sz), (0, 0, 0, 0))
-    d    = ImageDraw.Draw(img)
+    sz = 64
+    img = Image.new('RGBA', (sz, sz), (0, 0, 0, 0))
+    d   = ImageDraw.Draw(img)
     d.rounded_rectangle([0, 0, sz - 1, sz - 1], radius=14, fill=(41, 128, 185))
     font = _load_font(28)
-    d.text((6,  10), 'K', fill=(255, 255, 255),  font=font, anchor='lt')
-    d.text((33, 10), 'F', fill=(241, 196,  15),  font=font, anchor='lt')
-    # стрелки снизу
+    d.text((6,  10), 'K', fill=(255, 255, 255), font=font, anchor='lt')
+    d.text((33, 10), 'F', fill=(241, 196,  15), font=font, anchor='lt')
     d.polygon([(14, 52), (22, 46), (22, 58)], fill=(255, 255, 255, 170))
     d.polygon([(50, 52), (42, 46), (42, 58)], fill=(241, 196,  15, 170))
     return img
@@ -296,18 +384,22 @@ def create_icon() -> Image.Image:
 # Запуск
 # ---------------------------------------------------------------------------
 
+_tray_icon: 'Icon | None' = None
+
+
 def main() -> None:
     global _tray_icon
 
     if sys.platform != 'win32':
-        print('[KeyFlip] Поддерживается только Windows.')
+        print('[KeyFlip] Windows only.')
         sys.exit(1)
 
     cfg = load_config()
     hk  = cfg.get('hotkey', DEFAULT_HOTKEY)
+    # Миграция: старый формат с обратным слэшем → новый
+    if '\\' in hk and 'backslash' not in hk:
+        hk = hk.replace('\\', 'backslash')
     register_hotkey(hk)
-
-    print(f'[KeyFlip] Запущен. Хоткей: {CURRENT_HOTKEY}')
 
     _tray_icon = Icon(
         'KeyFlip',
@@ -323,9 +415,9 @@ def main() -> None:
 
     _tray_icon.run()
 
-    if _hk_handle is not None:
+    if _hk_listener is not None:
         try:
-            keyboard.remove_hotkey(_hk_handle)
+            _hk_listener.stop()
         except Exception:
             pass
 
