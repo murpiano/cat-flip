@@ -27,6 +27,8 @@ jobs:
 
       - name: Generate icon
         run: python generate_icon.py
+        env:
+          PYTHONUTF8: '1'
 
       - name: Build exe
         run: |

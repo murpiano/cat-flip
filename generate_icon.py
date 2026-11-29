@@ -39,4 +39,4 @@ if __name__ == '__main__':
         sizes=[(s, s) for s in sizes],
         append_images=images[1:],
     )
-    print('icon.ico создан')
+    print('icon.ico created')
