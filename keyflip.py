@@ -49,7 +49,7 @@ def convert(text: str) -> str:
 
 _CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'KeyFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
-DEFAULT_HOTKEY = 'ctrl+shift+\\'
+DEFAULT_HOTKEY = 'ctrl+shift+backslash'
 
 
 def load_config() -> dict:
