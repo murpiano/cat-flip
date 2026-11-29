@@ -76,14 +76,28 @@ INPUT_KEYBOARD   = 1
 KEYEVENTF_KEYUP  = 0x0002
 
 
+_ULONG_PTR = ctypes.c_uint64  # ULONG_PTR — 8 байт на 64-bit Windows
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [('dx', ctypes.c_long), ('dy', ctypes.c_long),
+                ('mouseData', ctypes.c_ulong), ('dwFlags', ctypes.c_ulong),
+                ('time', ctypes.c_ulong), ('dwExtraInfo', _ULONG_PTR)]
+
+
 class _KEYBDINPUT(ctypes.Structure):
     _fields_ = [('wVk', ctypes.c_ushort), ('wScan', ctypes.c_ushort),
                 ('dwFlags', ctypes.c_ulong), ('time', ctypes.c_ulong),
-                ('dwExtraInfo', ctypes.POINTER(ctypes.c_ulong))]
+                ('dwExtraInfo', _ULONG_PTR)]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [('uMsg', ctypes.c_ulong), ('wParamL', ctypes.c_ushort),
+                ('wParamH', ctypes.c_ushort)]
 
 
 class _INPUTunion(ctypes.Union):
-    _fields_ = [('ki', _KEYBDINPUT)]
+    _fields_ = [('mi', _MOUSEINPUT), ('ki', _KEYBDINPUT), ('hi', _HARDWAREINPUT)]
 
 
 class _INPUT(ctypes.Structure):
