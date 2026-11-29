@@ -207,35 +207,39 @@ def _log(msg: str) -> None:
         pass
 
 
+_SENTINEL = '__keyflip_empty__'
+
+
 def flip() -> None:
+    saved = ''
     try:
         _log('hotkey fired')
 
         # Отпускаем Ctrl+Shift (ещё могут быть зажаты после хоткея)
         _release_modifiers()
-        time.sleep(0.35)          # ждём пока пользователь отпустит клавиши
+        time.sleep(0.35)
 
         saved = pyperclip.paste() or ''
-        _log(f'clipboard before: {repr(saved[:40])}')
 
+        # Ставим маркер — чтобы точно знать что Ctrl+C обновил буфер
+        pyperclip.copy(_SENTINEL)
         _send_ctrl_c()
-        time.sleep(0.3)           # ждём пока приложение обновит буфер
+        time.sleep(0.3)
 
         selected = pyperclip.paste() or ''
-        _log(f'selected: {repr(selected[:40])}')
+        _log(f'selected: {repr(selected[:60])}')
 
-        if not selected.strip():
-            _log('nothing selected')
-            return
-        if selected == saved:
-            _log('clipboard unchanged — nothing was selected')
+        if not selected.strip() or selected == _SENTINEL:
+            _log('nothing selected — restoring clipboard')
+            pyperclip.copy(saved)
             return
 
         result = convert(selected)
-        _log(f'result: {repr(result[:40])}')
+        _log(f'result:   {repr(result[:60])}')
 
         if result == selected:
             _log('no conversion needed')
+            pyperclip.copy(saved)
             return
 
         pyperclip.copy(result)
@@ -250,6 +254,10 @@ def flip() -> None:
 
     except Exception as exc:
         _log(f'ERROR: {exc}')
+        try:
+            pyperclip.copy(saved)
+        except Exception:
+            pass
 
 # ---------------------------------------------------------------------------
 # Захват нового хоткея через pynput (для диалога)
