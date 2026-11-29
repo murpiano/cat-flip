@@ -67,22 +67,51 @@ def save_config(data: dict) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 # ---------------------------------------------------------------------------
-# Симуляция клавиш через Windows API (без keyboard-библиотеки)
+# Симуляция клавиш через SendInput (надёжнее keybd_event)
 # ---------------------------------------------------------------------------
 
 _u32 = ctypes.windll.user32
 
+INPUT_KEYBOARD   = 1
+KEYEVENTF_KEYUP  = 0x0002
 
-def _key(vk: int, up: bool = False) -> None:
-    _u32.keybd_event(vk, 0, 2 if up else 0, 0)
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [('wVk', ctypes.c_ushort), ('wScan', ctypes.c_ushort),
+                ('dwFlags', ctypes.c_ulong), ('time', ctypes.c_ulong),
+                ('dwExtraInfo', ctypes.POINTER(ctypes.c_ulong))]
+
+
+class _INPUTunion(ctypes.Union):
+    _fields_ = [('ki', _KEYBDINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_ulong), ('_input', _INPUTunion)]
+    _anonymous_ = ('_input',)
+
+
+def _send_key(vk: int, up: bool = False) -> None:
+    inp = _INPUT(type=INPUT_KEYBOARD,
+                 ki=_KEYBDINPUT(wVk=vk, dwFlags=KEYEVENTF_KEYUP if up else 0))
+    _u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+
+def _release_modifiers() -> None:
+    """Отпускаем модификаторы хоткея до того как шлём Ctrl+C."""
+    for vk in (0xA0, 0xA1,   # VK_LSHIFT, VK_RSHIFT
+               0xA2, 0xA3,   # VK_LCONTROL, VK_RCONTROL
+               0xA4, 0xA5,   # VK_LMENU, VK_RMENU
+               0x10, 0x11, 0x12):  # VK_SHIFT, VK_CONTROL, VK_MENU
+        _send_key(vk, up=True)
 
 
 def _send_ctrl_c() -> None:
-    _key(0x11); _key(0x43); _key(0x43, up=True); _key(0x11, up=True)
+    _send_key(0x11); _send_key(0x43); _send_key(0x43, up=True); _send_key(0x11, up=True)
 
 
 def _send_ctrl_v() -> None:
-    _key(0x11); _key(0x56); _key(0x56, up=True); _key(0x11, up=True)
+    _send_key(0x11); _send_key(0x56); _send_key(0x56, up=True); _send_key(0x11, up=True)
 
 # ---------------------------------------------------------------------------
 # Маппинг внутреннего формата хоткея → pynput формат
@@ -166,31 +195,61 @@ def register_hotkey(internal: str) -> None:
 # Конвертация по хоткею
 # ---------------------------------------------------------------------------
 
+_LOG = os.path.join(_CFG_DIR, 'keyflip.log')
+
+
+def _log(msg: str) -> None:
+    try:
+        os.makedirs(_CFG_DIR, exist_ok=True)
+        with open(_LOG, 'a', encoding='utf-8') as f:
+            f.write(f'{time.strftime("%H:%M:%S")}  {msg}\n')
+    except Exception:
+        pass
+
+
 def flip() -> None:
     try:
-        saved = pyperclip.paste() or ''
-        _send_ctrl_c()
-        time.sleep(0.2)
-        selected = pyperclip.paste() or ''
+        _log('hotkey fired')
 
-        if not selected.strip() or selected == saved:
+        # Отпускаем Ctrl+Shift (ещё могут быть зажаты после хоткея)
+        _release_modifiers()
+        time.sleep(0.35)          # ждём пока пользователь отпустит клавиши
+
+        saved = pyperclip.paste() or ''
+        _log(f'clipboard before: {repr(saved[:40])}')
+
+        _send_ctrl_c()
+        time.sleep(0.3)           # ждём пока приложение обновит буфер
+
+        selected = pyperclip.paste() or ''
+        _log(f'selected: {repr(selected[:40])}')
+
+        if not selected.strip():
+            _log('nothing selected')
+            return
+        if selected == saved:
+            _log('clipboard unchanged — nothing was selected')
             return
 
         result = convert(selected)
+        _log(f'result: {repr(result[:40])}')
+
         if result == selected:
+            _log('no conversion needed')
             return
 
         pyperclip.copy(result)
-        time.sleep(0.05)
+        time.sleep(0.1)
         _send_ctrl_v()
+        _log('done')
 
         def _restore():
-            time.sleep(1.5)
+            time.sleep(2.0)
             pyperclip.copy(saved)
         threading.Thread(target=_restore, daemon=True).start()
 
     except Exception as exc:
-        print(f'[KeyFlip] flip error: {exc}')
+        _log(f'ERROR: {exc}')
 
 # ---------------------------------------------------------------------------
 # Захват нового хоткея через pynput (для диалога)
