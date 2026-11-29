@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo [KeyFlip] Установка зависимостей...
-pip install keyboard pyperclip pystray Pillow pyinstaller --quiet
+pip install pynput pyperclip pystray Pillow pyinstaller --quiet
 
 echo [KeyFlip] Сборка keyFlip.exe...
 pyinstaller ^
@@ -9,6 +9,8 @@ pyinstaller ^
   --windowed ^
   --name keyFlip ^
   --hidden-import pystray._win32 ^
+  --hidden-import pynput.keyboard._win32 ^
+  --hidden-import pynput.mouse._win32 ^
   --hidden-import PIL._imaging ^
   keyflip.py
 
