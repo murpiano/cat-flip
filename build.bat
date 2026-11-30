@@ -1,24 +1,41 @@
 @echo off
 chcp 65001 >nul
-echo [KeyFlip] Установка зависимостей...
+echo [CatFlip] Installing dependencies...
 pip install pynput pyperclip pystray Pillow pyinstaller --quiet
 
-echo [KeyFlip] Сборка keyFlip.exe...
+echo [CatFlip] Generating icon...
+python generate_icon.py
+
+echo [CatFlip] Building catFlip.exe...
 pyinstaller ^
   --onefile ^
   --windowed ^
-  --name keyFlip ^
+  --name catFlip ^
+  --icon icon.ico ^
+  --add-data "raw/cat-flip-logo.png;raw" ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
   --hidden-import pynput.mouse._win32 ^
   --hidden-import PIL._imaging ^
-  keyflip.py
+  catflip.py
 
-if exist dist\keyFlip.exe (
+if not exist dist\catFlip.exe (
+    echo ERROR: build failed.
+    pause
+    exit /b 1
+)
+
+echo.
+echo [CatFlip] Building installer...
+set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if exist %ISCC% (
+    %ISCC% /DAppVersion=0.0.0-local catflip.iss
     echo.
-    echo  Готово: dist\keyFlip.exe
-    echo  Скопируй в любую папку и запускай.
+    echo Done:
+    echo   dist\catFlip.exe       — portable exe
+    echo   dist\CatFlip-Setup.exe — installer
 ) else (
-    echo  ОШИБКА: сборка не удалась.
+    echo Inno Setup not found — skipping installer.
+    echo Done: dist\catFlip.exe
 )
 pause
