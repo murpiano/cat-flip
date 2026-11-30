@@ -13,6 +13,7 @@ pyinstaller ^
   --name catFlip ^
   --icon icon.ico ^
   --add-data "raw/cat-flip-logo.png;raw" ^
+  --add-data "raw/murpiano-signature@2x.png;raw" ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
   --hidden-import pynput.mouse._win32 ^

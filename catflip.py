@@ -54,8 +54,7 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.2.0'
-APP_AUTHOR  = 'CatFlip · © murpiano · github.com/murpiano/cat-flip'
+APP_VERSION = '2.3.0'
 
 
 def load_config() -> dict:
@@ -384,6 +383,8 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
 
 def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool] | None':
     import tkinter as tk
+    import webbrowser
+    from PIL import ImageTk
 
     result    = [None]
     previewed = [current_hotkey]
@@ -440,9 +441,19 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
               font=('Segoe UI', 10)
               ).grid(row=4, column=1, padx=6, pady=(0, 16))
 
-    tk.Label(fr, text=f'{APP_AUTHOR}  ·  v{APP_VERSION}',
-             fg='#aaa', font=('Segoe UI', 8)
-             ).grid(row=5, column=0, columnspan=2, sticky='w')
+    # Фирменная подпись murpiano — фиксированный вид и ссылка, см. BRAND.md
+    sig_path = _resource_path('murpiano-signature@2x.png')
+    if os.path.exists(sig_path):
+        sig_img = Image.open(sig_path).convert('RGBA')
+        sig_img = sig_img.resize((sig_img.width // 2, sig_img.height // 2), Image.LANCZOS)
+        sig_photo = ImageTk.PhotoImage(sig_img)
+        sig_label = tk.Label(fr, image=sig_photo, bd=0, cursor='hand2')
+        sig_label.image = sig_photo  # хранить ссылку, иначе PhotoImage уничтожится сборщиком мусора
+        sig_label.grid(row=5, column=0, columnspan=2, pady=(2, 2))
+        sig_label.bind('<Button-1>', lambda e: webbrowser.open('https://github.com/murpiano'))
+
+    tk.Label(fr, text=f'CatFlip v{APP_VERSION}', fg='#aaa', font=('Segoe UI', 8)
+             ).grid(row=6, column=0, columnspan=2, sticky='w')
 
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
