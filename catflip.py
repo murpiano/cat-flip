@@ -54,7 +54,7 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.3.0'
+APP_VERSION = '2.4.0'
 
 
 def load_config() -> dict:
@@ -383,38 +383,116 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
 
 def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool] | None':
     import tkinter as tk
+    from tkinter import ttk
     import webbrowser
     from PIL import ImageTk
+
+    # Токены дизайна — тёплая светлая палитра в духе фирменной плашки murpiano
+    COL_BG      = '#f5f3ee'
+    COL_BORDER  = '#ddd7c8'
+    COL_TEXT    = '#272925'
+    COL_SUBTEXT = '#8c897d'
+    COL_ACCENT  = '#3b6e63'
+    COL_ACCENT_HOVER = '#2e564d'
+    COL_WHITE   = '#ffffff'
 
     result    = [None]
     previewed = [current_hotkey]
     stop_evt  = threading.Event()
+    _imgs     = []  # хранить ссылки на PhotoImage, иначе сборщик мусора их уничтожит
 
     root = tk.Tk()
     root.withdraw()
     root.title('CatFlip — настройки')
     root.resizable(False, False)
     root.attributes('-topmost', True)
+    root.configure(bg=COL_BG)
 
-    fr = tk.Frame(root, padx=24, pady=18)
+    icon_path = _resource_path('cat-flip-logo.png')
+    _logo = Image.open(icon_path).convert('RGBA') if os.path.exists(icon_path) else None
+    if _logo is not None:
+        _win_icon = ImageTk.PhotoImage(_logo.resize((32, 32), Image.LANCZOS))
+        _imgs.append(_win_icon)
+        root.iconphoto(True, _win_icon)
+
+    style = ttk.Style(root)
+    style.theme_use('clam')
+
+    style.configure('CF.TCheckbutton', background=COL_BG, foreground=COL_TEXT,
+                    font=('Segoe UI', 10), indicatormargin=6, indicatorsize=15)
+    style.map('CF.TCheckbutton',
+              background=[('active', COL_BG)],
+              indicatorcolor=[('selected', COL_ACCENT), ('!selected', COL_WHITE)],
+              bordercolor=[('!disabled', COL_BORDER)])
+
+    style.configure('CFPrimary.TButton', background=COL_ACCENT, foreground=COL_WHITE,
+                    font=('Segoe UI', 10, 'bold'), borderwidth=0, relief='flat',
+                    padding=(20, 9))
+    style.map('CFPrimary.TButton',
+              background=[('active', COL_ACCENT_HOVER), ('pressed', COL_ACCENT_HOVER)])
+
+    style.configure('CFSecondary.TButton', background=COL_BG, foreground=COL_TEXT,
+                    font=('Segoe UI', 10), borderwidth=1, relief='solid',
+                    bordercolor=COL_BORDER, lightcolor=COL_BG, darkcolor=COL_BG,
+                    padding=(20, 8))
+    style.map('CFSecondary.TButton',
+              background=[('active', '#eae7df')],
+              bordercolor=[('active', COL_ACCENT)])
+
+    fr = tk.Frame(root, bg=COL_BG, padx=28, pady=22)
     fr.pack()
 
-    tk.Label(fr, text='Горячая клавиша', font=('Segoe UI', 10, 'bold')
-             ).grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 4))
-    tk.Label(fr, text='Нажмите новое сочетание, чтобы изменить:', fg='#666', font=('Segoe UI', 9)
-             ).grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
+    def _hline(row):
+        tk.Frame(fr, bg=COL_BORDER, height=1, bd=0, highlightthickness=0
+                 ).grid(row=row, column=0, columnspan=2, sticky='ew', pady=10)
+
+    # --- Заголовок ---
+    header = tk.Frame(fr, bg=COL_BG)
+    header.grid(row=0, column=0, columnspan=2, sticky='w')
+    if _logo is not None:
+        _hdr_icon = ImageTk.PhotoImage(_logo.resize((26, 26), Image.LANCZOS))
+        _imgs.append(_hdr_icon)
+        tk.Label(header, image=_hdr_icon, bg=COL_BG, bd=0).pack(side='left', padx=(0, 10))
+    tk.Label(header, text='Настройки CatFlip', bg=COL_BG, fg=COL_TEXT,
+             font=('Segoe UI Semibold', 13)).pack(side='left')
+
+    _hline(row=1)
+
+    # --- Горячая клавиша ---
+    tk.Label(fr, text='Горячая клавиша', bg=COL_BG, fg=COL_TEXT,
+             font=('Segoe UI Semibold', 10)).grid(row=2, column=0, columnspan=2, sticky='w', pady=(4, 2))
+    tk.Label(fr, text='Нажмите новое сочетание, чтобы изменить', bg=COL_BG, fg=COL_SUBTEXT,
+             font=('Segoe UI', 9)).grid(row=3, column=0, columnspan=2, sticky='w', pady=(0, 12))
+
+    KEY_W, KEY_H = 272, 54
+    keycap = tk.Canvas(fr, width=KEY_W, height=KEY_H, bg=COL_BG, bd=0, highlightthickness=0)
+    keycap.grid(row=4, column=0, columnspan=2, pady=(0, 4))
+
+    def _rounded_rect(canvas, x1, y1, x2, y2, r, **kw):
+        pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+               x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+               x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+        return canvas.create_polygon(pts, smooth=True, **kw)
+
+    def _draw_keycap(text):
+        # стилизовано под физическую клавишу клавиатуры — к месту для приложения,
+        # которое чинит именно раскладку клавиатуры
+        keycap.delete('all')
+        _rounded_rect(keycap, 5, 7, KEY_W - 3, KEY_H - 1, 12, fill=COL_BORDER, outline='')
+        _rounded_rect(keycap, 2, 2, KEY_W - 6, KEY_H - 6, 12, fill=COL_WHITE, outline=COL_ACCENT, width=2)
+        keycap.create_text((KEY_W - 4) // 2, (KEY_H - 4) // 2, text=text,
+                            font=('Consolas', 13, 'bold'), fill=COL_ACCENT)
 
     cap_var = tk.StringVar(value=current_hotkey)
-    tk.Label(
-        fr, textvariable=cap_var,
-        font=('Consolas', 13, 'bold'), fg='#2980b9',
-        relief='groove', padx=14, pady=8, width=26, anchor='center', bg='#f7f9fc',
-    ).grid(row=2, column=0, columnspan=2, pady=(0, 16))
+    _draw_keycap(cap_var.get())
+
+    _hline(row=5)
 
     startup_var = tk.BooleanVar(value=startup_enabled)
-    tk.Checkbutton(fr, text='Запускать вместе с Windows', variable=startup_var,
-                   font=('Segoe UI', 10)
-                   ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(0, 18))
+    ttk.Checkbutton(fr, text='Запускать вместе с Windows', variable=startup_var,
+                    style='CF.TCheckbutton').grid(row=6, column=0, columnspan=2, sticky='w', pady=(6, 4))
+
+    _hline(row=7)
 
     def _save():
         stop_evt.set()
@@ -430,30 +508,31 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
             root.after(0, _cancel)
             return
         previewed[0] = combo
-        root.after(0, lambda: cap_var.set(combo))
+        root.after(0, lambda: (cap_var.set(combo), _draw_keycap(combo)))
 
     threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
 
-    tk.Button(fr, text='Сохранить', command=_save, width=13,
-              bg='#2980b9', fg='white', font=('Segoe UI', 10)
-              ).grid(row=4, column=0, padx=6, pady=(0, 16))
-    tk.Button(fr, text='Отмена', command=_cancel, width=13,
-              font=('Segoe UI', 10)
-              ).grid(row=4, column=1, padx=6, pady=(0, 16))
+    btn_row = tk.Frame(fr, bg=COL_BG)
+    btn_row.grid(row=8, column=0, columnspan=2, sticky='w', pady=(6, 4))
+    ttk.Button(btn_row, text='Сохранить', command=_save, style='CFPrimary.TButton'
+               ).pack(side='left', padx=(0, 8))
+    ttk.Button(btn_row, text='Отмена', command=_cancel, style='CFSecondary.TButton'
+               ).pack(side='left')
 
     # Фирменная подпись murpiano — фиксированный вид и ссылка, см. BRAND.md
     sig_path = _resource_path('murpiano-signature@2x.png')
     if os.path.exists(sig_path):
+        _hline(row=9)
         sig_img = Image.open(sig_path).convert('RGBA')
         sig_img = sig_img.resize((sig_img.width // 2, sig_img.height // 2), Image.LANCZOS)
         sig_photo = ImageTk.PhotoImage(sig_img)
-        sig_label = tk.Label(fr, image=sig_photo, bd=0, cursor='hand2')
-        sig_label.image = sig_photo  # хранить ссылку, иначе PhotoImage уничтожится сборщиком мусора
-        sig_label.grid(row=5, column=0, columnspan=2, pady=(2, 2))
+        _imgs.append(sig_photo)
+        sig_label = tk.Label(fr, image=sig_photo, bg=COL_BG, bd=0, cursor='hand2')
+        sig_label.grid(row=10, column=0, columnspan=2, pady=(2, 2))
         sig_label.bind('<Button-1>', lambda e: webbrowser.open('https://github.com/murpiano'))
 
-    tk.Label(fr, text=f'CatFlip v{APP_VERSION}', fg='#aaa', font=('Segoe UI', 8)
-             ).grid(row=6, column=0, columnspan=2, sticky='w')
+    tk.Label(fr, text=f'CatFlip v{APP_VERSION}', bg=COL_BG, fg=COL_SUBTEXT, font=('Segoe UI', 8)
+             ).grid(row=11, column=0, columnspan=2, sticky='w', pady=(4, 0))
 
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
