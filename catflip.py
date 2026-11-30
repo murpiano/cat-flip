@@ -54,6 +54,9 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
+APP_VERSION = '2.2.0'
+APP_AUTHOR  = 'CatFlip · © murpiano · github.com/murpiano/cat-flip'
+
 
 def load_config() -> dict:
     try:
@@ -376,62 +379,70 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
         lst.stop()
 
 # ---------------------------------------------------------------------------
-# Диалог смены горячей клавиши
+# Окно настроек: горячая клавиша + автозапуск
 # ---------------------------------------------------------------------------
 
-def _run_hotkey_dialog(current: str) -> 'str | None':
+def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool] | None':
     import tkinter as tk
 
-    new_hk    = [None]
-    previewed = [current]
+    result    = [None]
+    previewed = [current_hotkey]
     stop_evt  = threading.Event()
 
     root = tk.Tk()
     root.withdraw()
-    root.title('CatFlip — горячая клавиша')
+    root.title('CatFlip — настройки')
     root.resizable(False, False)
     root.attributes('-topmost', True)
 
     fr = tk.Frame(root, padx=24, pady=18)
     fr.pack()
 
-    tk.Label(fr, text=f'Текущая: {current}', fg='#666', font=('Segoe UI', 9)
-             ).grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 10))
-    tk.Label(fr, text='Нажмите новое сочетание клавиш:', font=('Segoe UI', 10)
+    tk.Label(fr, text='Горячая клавиша', font=('Segoe UI', 10, 'bold')
+             ).grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 4))
+    tk.Label(fr, text='Нажмите новое сочетание, чтобы изменить:', fg='#666', font=('Segoe UI', 9)
              ).grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
 
-    cap_var = tk.StringVar(value='ожидание...')
+    cap_var = tk.StringVar(value=current_hotkey)
     tk.Label(
         fr, textvariable=cap_var,
         font=('Consolas', 13, 'bold'), fg='#2980b9',
         relief='groove', padx=14, pady=8, width=26, anchor='center', bg='#f7f9fc',
     ).grid(row=2, column=0, columnspan=2, pady=(0, 16))
 
-    def _update(combo):
-        if combo is None:
-            stop_evt.set()
-            root.after(0, root.destroy)
-            return
-        previewed[0] = combo
-        root.after(0, lambda: cap_var.set(combo))
-
-    threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
+    startup_var = tk.BooleanVar(value=startup_enabled)
+    tk.Checkbutton(fr, text='Запускать вместе с Windows', variable=startup_var,
+                   font=('Segoe UI', 10)
+                   ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(0, 18))
 
     def _save():
         stop_evt.set()
-        new_hk[0] = previewed[0]
+        result[0] = (previewed[0], startup_var.get())
         root.destroy()
 
     def _cancel():
         stop_evt.set()
         root.destroy()
 
+    def _update(combo):
+        if combo is None:   # Esc — отмена
+            root.after(0, _cancel)
+            return
+        previewed[0] = combo
+        root.after(0, lambda: cap_var.set(combo))
+
+    threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
+
     tk.Button(fr, text='Сохранить', command=_save, width=13,
               bg='#2980b9', fg='white', font=('Segoe UI', 10)
-              ).grid(row=3, column=0, padx=6)
+              ).grid(row=4, column=0, padx=6, pady=(0, 16))
     tk.Button(fr, text='Отмена', command=_cancel, width=13,
               font=('Segoe UI', 10)
-              ).grid(row=3, column=1, padx=6)
+              ).grid(row=4, column=1, padx=6, pady=(0, 16))
+
+    tk.Label(fr, text=f'{APP_AUTHOR}  ·  v{APP_VERSION}',
+             fg='#aaa', font=('Segoe UI', 8)
+             ).grid(row=5, column=0, columnspan=2, sticky='w')
 
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -439,10 +450,10 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
     root.geometry(f'+{(sw - rw) // 2}+{(sh - rh) // 2}')
     root.deiconify()
     root.mainloop()
-    return new_hk[0]
+    return result[0]
 
 
-def open_hotkey_settings(icon: Icon, item) -> None:
+def open_settings(icon: Icon, item) -> None:
     def _run():
         global _hk_listener
         if _hk_listener is not None:
@@ -452,7 +463,14 @@ def open_hotkey_settings(icon: Icon, item) -> None:
                 pass
             _hk_listener = None
 
-        new_hk = _run_hotkey_dialog(CURRENT_HOTKEY)
+        result = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
+
+        if result is None:
+            register_hotkey(CURRENT_HOTKEY)
+            return
+
+        new_hk, startup_enabled = result
+        set_startup(startup_enabled)
 
         if new_hk and new_hk != CURRENT_HOTKEY:
             cfg = load_config()
@@ -460,16 +478,11 @@ def open_hotkey_settings(icon: Icon, item) -> None:
             save_config(cfg)
             register_hotkey(new_hk)
             icon.title = f'CatFlip  —  {new_hk}'
-            icon.update_menu()
         else:
             register_hotkey(CURRENT_HOTKEY)
+        icon.update_menu()
 
     threading.Thread(target=_run, daemon=True).start()
-
-
-def toggle_startup(icon: Icon, item) -> None:
-    set_startup(not is_startup_enabled())
-    icon.update_menu()
 
 # ---------------------------------------------------------------------------
 # Иконка трея
@@ -527,9 +540,7 @@ def main() -> None:
         f'CatFlip  —  {CURRENT_HOTKEY}',
         menu=Menu(
             MenuItem(lambda item: f'Хоткей: {CURRENT_HOTKEY}', None, enabled=False),
-            MenuItem('Изменить горячую клавишу…', open_hotkey_settings),
-            MenuItem('Запускать с Windows', toggle_startup,
-                     checked=lambda item: is_startup_enabled()),
+            MenuItem('Настройки…', open_settings),
             Menu.SEPARATOR,
             MenuItem('Выйти', lambda icon, _: icon.stop()),
         ),
