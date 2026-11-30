@@ -1,14 +1,35 @@
-"""Generate icon.ico from raw/cat-flip-logo.png for PyInstaller and Inno Setup."""
+"""Генерирует icon.ico и картинки мастера установки Inno Setup из raw/cat-flip-logo.png."""
 import os
-import sys
 
 from PIL import Image
 
-SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw', 'cat-flip-logo.png')
-OUT = 'icon.ico'
-SIZES = [16, 32, 48, 64, 128, 256]
+_RAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw', 'cat-flip-logo.png')
+_SRC = Image.open(_RAW).convert('RGBA')
 
-img = Image.open(SRC).convert('RGBA')
-frames = [img.resize((s, s), Image.LANCZOS) for s in SIZES]
-frames[0].save(OUT, format='ICO', sizes=[(s, s) for s in SIZES], append_images=frames[1:])
+ICO_SIZES = [16, 32, 48, 64, 128, 256]
+
+
+def _centered(size: tuple[int, int], bg=(255, 255, 255, 255)) -> Image.Image:
+    """Логотип, вписанный в холст размера size с полями и белым фоном."""
+    canvas = Image.new('RGBA', size, bg)
+    margin = int(min(size) * 0.12)
+    target = (size[0] - 2 * margin, size[1] - 2 * margin)
+    scale = min(target[0] / _SRC.width, target[1] / _SRC.height)
+    new_sz = (max(1, int(_SRC.width * scale)), max(1, int(_SRC.height * scale)))
+    logo = _SRC.resize(new_sz, Image.LANCZOS)
+    pos = ((size[0] - new_sz[0]) // 2, (size[1] - new_sz[1]) // 2)
+    canvas.paste(logo, pos, logo)
+    return canvas.convert('RGB')
+
+
+# icon.ico — для PyInstaller и ярлыков
+frames = [_SRC.resize((s, s), Image.LANCZOS) for s in ICO_SIZES]
+frames[0].save('icon.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES], append_images=frames[1:])
 print('icon.ico created')
+
+# Картинки мастера Inno Setup
+_centered((164, 314)).save('wizard_large.bmp', format='BMP')
+print('wizard_large.bmp created')
+
+_centered((55, 58)).save('wizard_small.bmp', format='BMP')
+print('wizard_small.bmp created')
