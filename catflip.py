@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KeyFlip — исправление текста с неправильной раскладкой клавиатуры."""
+"""CatFlip — исправление текста с неправильной раскладкой клавиатуры."""
 
 import sys
 import json
@@ -7,6 +7,7 @@ import os
 import time
 import threading
 import ctypes
+import winreg
 
 import pyperclip
 from pynput import keyboard as _kb
@@ -47,8 +48,9 @@ def convert(text: str) -> str:
 # Конфигурация
 # ---------------------------------------------------------------------------
 
-_CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'KeyFlip')
+_CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'CatFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
+_LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
@@ -66,17 +68,63 @@ def save_config(data: dict) -> None:
     with open(_CFG_FILE, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
+
+def _migrate_from_keyflip() -> None:
+    """Переносим настройки из старой папки KeyFlip, если CatFlip ещё не настроен."""
+    if os.path.exists(_CFG_FILE):
+        return
+    old_dir  = os.path.join(os.environ.get('APPDATA', ''), 'KeyFlip')
+    old_cfg  = os.path.join(old_dir, 'config.json')
+    if os.path.exists(old_cfg):
+        try:
+            os.makedirs(_CFG_DIR, exist_ok=True)
+            import shutil
+            shutil.copy2(old_cfg, _CFG_FILE)
+        except Exception:
+            pass
+
 # ---------------------------------------------------------------------------
-# Симуляция клавиш через SendInput (надёжнее keybd_event)
+# Запуск при старте Windows (реестр)
+# ---------------------------------------------------------------------------
+
+_REG_RUN  = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+_REG_NAME = 'CatFlip'
+
+
+def _exe_path() -> str:
+    if getattr(sys, 'frozen', False):
+        return sys.executable
+    return os.path.abspath(sys.argv[0])
+
+
+def is_startup_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _REG_RUN) as k:
+            winreg.QueryValueEx(k, _REG_NAME)
+            return True
+    except OSError:
+        return False
+
+
+def set_startup(enabled: bool) -> None:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _REG_RUN, 0, winreg.KEY_SET_VALUE) as k:
+        if enabled:
+            winreg.SetValueEx(k, _REG_NAME, 0, winreg.REG_SZ, f'"{_exe_path()}"')
+        else:
+            try:
+                winreg.DeleteValue(k, _REG_NAME)
+            except OSError:
+                pass
+
+# ---------------------------------------------------------------------------
+# Симуляция клавиш через SendInput
 # ---------------------------------------------------------------------------
 
 _u32 = ctypes.windll.user32
 
-INPUT_KEYBOARD   = 1
-KEYEVENTF_KEYUP  = 0x0002
-
-
-_ULONG_PTR = ctypes.c_uint64  # ULONG_PTR — 8 байт на 64-bit Windows
+INPUT_KEYBOARD  = 1
+KEYEVENTF_KEYUP = 0x0002
+_ULONG_PTR      = ctypes.c_uint64
 
 
 class _MOUSEINPUT(ctypes.Structure):
@@ -112,11 +160,7 @@ def _send_key(vk: int, up: bool = False) -> None:
 
 
 def _release_modifiers() -> None:
-    """Отпускаем модификаторы хоткея до того как шлём Ctrl+C."""
-    for vk in (0xA0, 0xA1,   # VK_LSHIFT, VK_RSHIFT
-               0xA2, 0xA3,   # VK_LCONTROL, VK_RCONTROL
-               0xA4, 0xA5,   # VK_LMENU, VK_RMENU
-               0x10, 0x11, 0x12):  # VK_SHIFT, VK_CONTROL, VK_MENU
+    for vk in (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x10, 0x11, 0x12):
         _send_key(vk, up=True)
 
 
@@ -128,7 +172,7 @@ def _send_ctrl_v() -> None:
     _send_key(0x11); _send_key(0x56); _send_key(0x56, up=True); _send_key(0x11, up=True)
 
 # ---------------------------------------------------------------------------
-# Маппинг внутреннего формата хоткея → pynput формат
+# Маппинг хоткея
 # ---------------------------------------------------------------------------
 
 _TO_PYNPUT: dict[str, str] = {
@@ -147,7 +191,6 @@ _TO_PYNPUT: dict[str, str] = {
     **{f'f{i}': f'<f{i}>' for i in range(1, 13)},
 }
 
-# VK codes → внутренние имена (для диалога)
 _VK_NAME: dict[int, str] = {
     0xDC: 'backslash', 0xBF: 'slash', 0xBE: 'period', 0xBC: 'comma',
     0xBB: 'equal',     0xBD: 'minus',
@@ -162,7 +205,6 @@ _VK_NAME: dict[int, str] = {
 
 
 def to_pynput(internal: str) -> str:
-    """'ctrl+shift+backslash' → '<ctrl>+<shift>+\\'"""
     parts = []
     for p in internal.lower().split('+'):
         mapped = _TO_PYNPUT.get(p)
@@ -170,7 +212,7 @@ def to_pynput(internal: str) -> str:
     return '+'.join(parts)
 
 # ---------------------------------------------------------------------------
-# Регистрация глобального хоткея через pynput
+# Регистрация хоткея
 # ---------------------------------------------------------------------------
 
 _hk_listener: '_kb.GlobalHotKeys | None' = None
@@ -198,19 +240,16 @@ def register_hotkey(internal: str) -> None:
             lst.start()
             _hk_listener = lst
             CURRENT_HOTKEY = hk
-            print(f'[KeyFlip] hotkey registered: {pynput_hk}')
+            print(f'[CatFlip] hotkey registered: {pynput_hk}')
             return
         except Exception as exc:
-            print(f'[KeyFlip] hotkey "{pynput_hk}" failed: {exc}')
+            print(f'[CatFlip] hotkey "{pynput_hk}" failed: {exc}')
 
-    print('[KeyFlip] WARNING: could not register any hotkey')
+    print('[CatFlip] WARNING: could not register any hotkey')
 
 # ---------------------------------------------------------------------------
 # Конвертация по хоткею
 # ---------------------------------------------------------------------------
-
-_LOG = os.path.join(_CFG_DIR, 'keyflip.log')
-
 
 def _log(msg: str) -> None:
     try:
@@ -221,21 +260,17 @@ def _log(msg: str) -> None:
         pass
 
 
-_SENTINEL = '__keyflip_empty__'
+_SENTINEL = '__catflip_empty__'
 
 
 def flip() -> None:
     saved = ''
     try:
         _log('hotkey fired')
-
-        # Отпускаем Ctrl+Shift (ещё могут быть зажаты после хоткея)
         _release_modifiers()
         time.sleep(0.35)
 
         saved = pyperclip.paste() or ''
-
-        # Ставим маркер — чтобы точно знать что Ctrl+C обновил буфер
         pyperclip.copy(_SENTINEL)
         _send_ctrl_c()
         time.sleep(0.3)
@@ -274,7 +309,7 @@ def flip() -> None:
             pass
 
 # ---------------------------------------------------------------------------
-# Захват нового хоткея через pynput (для диалога)
+# Захват нового хоткея
 # ---------------------------------------------------------------------------
 
 _MODS_SET = frozenset({
@@ -295,11 +330,11 @@ def _key_to_internal(key) -> 'str | None':
         vk = key.vk
         if vk is None:
             return key.char.lower() if key.char else None
-        if 0x41 <= vk <= 0x5A:        # A-Z
+        if 0x41 <= vk <= 0x5A:
             return chr(vk + 32)
-        if 0x30 <= vk <= 0x39:        # 0-9
+        if 0x30 <= vk <= 0x39:
             return chr(vk)
-        if 0x70 <= vk <= 0x7B:        # F1-F12
+        if 0x70 <= vk <= 0x7B:
             return f'f{vk - 0x6F}'
         return _VK_NAME.get(vk)
     elif isinstance(key, _kb.Key):
@@ -312,7 +347,6 @@ def _key_to_internal(key) -> 'str | None':
 
 
 def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
-    """Слушает клавиши, вызывает update_cb(combo_str) при нажатии."""
     held = set()
 
     def on_press(key):
@@ -342,7 +376,7 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
         lst.stop()
 
 # ---------------------------------------------------------------------------
-# Диалог смены горячей клавиши (tkinter)
+# Диалог смены горячей клавиши
 # ---------------------------------------------------------------------------
 
 def _run_hotkey_dialog(current: str) -> 'str | None':
@@ -354,7 +388,7 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
 
     root = tk.Tk()
     root.withdraw()
-    root.title('KeyFlip — горячая клавиша')
+    root.title('CatFlip — горячая клавиша')
     root.resizable(False, False)
     root.attributes('-topmost', True)
 
@@ -374,7 +408,7 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
     ).grid(row=2, column=0, columnspan=2, pady=(0, 16))
 
     def _update(combo):
-        if combo is None:   # Escape → cancel
+        if combo is None:
             stop_evt.set()
             root.after(0, root.destroy)
             return
@@ -410,7 +444,6 @@ def _run_hotkey_dialog(current: str) -> 'str | None':
 
 def open_hotkey_settings(icon: Icon, item) -> None:
     def _run():
-        # Снять хоткей на время диалога
         global _hk_listener
         if _hk_listener is not None:
             try:
@@ -426,39 +459,44 @@ def open_hotkey_settings(icon: Icon, item) -> None:
             cfg['hotkey'] = new_hk
             save_config(cfg)
             register_hotkey(new_hk)
-            icon.title = f'KeyFlip  —  {new_hk}'
+            icon.title = f'CatFlip  —  {new_hk}'
             icon.update_menu()
         else:
             register_hotkey(CURRENT_HOTKEY)
 
     threading.Thread(target=_run, daemon=True).start()
 
+
+def toggle_startup(icon: Icon, item) -> None:
+    set_startup(not is_startup_enabled())
+    icon.update_menu()
+
 # ---------------------------------------------------------------------------
 # Иконка трея
 # ---------------------------------------------------------------------------
 
-def _load_font(size: int) -> ImageFont.ImageFont:
-    for path in ('C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf'):
-        try:
-            return ImageFont.truetype(path, size)
-        except (IOError, OSError):
-            continue
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
+def _resource_path(name: str) -> str:
+    if getattr(sys, 'frozen', False):
+        return os.path.join(sys._MEIPASS, name)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw', name)
 
 
 def create_icon() -> Image.Image:
+    path = _resource_path('cat-flip-logo.png')
+    if os.path.exists(path):
+        img = Image.open(path).convert('RGBA')
+        return img.resize((64, 64), Image.LANCZOS)
+    # fallback — генерируем текстовую иконку
     sz = 64
     img = Image.new('RGBA', (sz, sz), (0, 0, 0, 0))
     d   = ImageDraw.Draw(img)
     d.rounded_rectangle([0, 0, sz - 1, sz - 1], radius=14, fill=(41, 128, 185))
-    font = _load_font(28)
-    d.text((6,  10), 'K', fill=(255, 255, 255), font=font, anchor='lt')
-    d.text((33, 10), 'F', fill=(241, 196,  15), font=font, anchor='lt')
-    d.polygon([(14, 52), (22, 46), (22, 58)], fill=(255, 255, 255, 170))
-    d.polygon([(50, 52), (42, 46), (42, 58)], fill=(241, 196,  15, 170))
+    try:
+        font = ImageFont.truetype('C:/Windows/Fonts/arialbd.ttf', 28)
+    except Exception:
+        font = ImageFont.load_default()
+    d.text((6, 10), 'C', fill=(255, 255, 255), font=font, anchor='lt')
+    d.text((33, 10), 'F', fill=(241, 196, 15), font=font, anchor='lt')
     return img
 
 # ---------------------------------------------------------------------------
@@ -472,23 +510,26 @@ def main() -> None:
     global _tray_icon
 
     if sys.platform != 'win32':
-        print('[KeyFlip] Windows only.')
+        print('[CatFlip] Windows only.')
         sys.exit(1)
+
+    _migrate_from_keyflip()
 
     cfg = load_config()
     hk  = cfg.get('hotkey', DEFAULT_HOTKEY)
-    # Миграция: старый формат с обратным слэшем → новый
     if '\\' in hk and 'backslash' not in hk:
         hk = hk.replace('\\', 'backslash')
     register_hotkey(hk)
 
     _tray_icon = Icon(
-        'KeyFlip',
+        'CatFlip',
         create_icon(),
-        f'KeyFlip  —  {CURRENT_HOTKEY}',
+        f'CatFlip  —  {CURRENT_HOTKEY}',
         menu=Menu(
             MenuItem(lambda item: f'Хоткей: {CURRENT_HOTKEY}', None, enabled=False),
             MenuItem('Изменить горячую клавишу…', open_hotkey_settings),
+            MenuItem('Запускать с Windows', toggle_startup,
+                     checked=lambda item: is_startup_enabled()),
             Menu.SEPARATOR,
             MenuItem('Выйти', lambda icon, _: icon.stop()),
         ),
