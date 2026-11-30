@@ -23,9 +23,16 @@ def _centered(src: Image.Image, size: tuple[int, int], bg=(255, 255, 255, 255)) 
     return canvas.convert('RGB')
 
 
+def _square(src: Image.Image) -> Image.Image:
+    """Вписывает src в квадратный холст (нужно для ровных размеров .ico)."""
+    sz = max(src.width, src.height)
+    canvas = Image.new('RGBA', (sz, sz), (0, 0, 0, 0))
+    canvas.paste(src, ((sz - src.width) // 2, (sz - src.height) // 2), src)
+    return canvas
+
+
 # icon.ico — трей, ярлыки рабочего стола и меню Пуск
-frames = [_LOGO.resize((s, s), Image.LANCZOS) for s in ICO_SIZES]
-frames[0].save('icon.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES], append_images=frames[1:])
+_square(_LOGO).save('icon.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES])
 print('icon.ico created')
 
 # Картинки мастера Inno Setup
