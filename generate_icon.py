@@ -1,11 +1,16 @@
-"""Генерирует icon.ico (трей/ярлыки) и картинки мастера Inno Setup из raw/."""
+"""Генерирует icon.ico (ярлыки/инсталлятор) и картинки мастера Inno Setup из raw/.
+
+Логотип (raw/cat-flip-logo.png) используется ТОЛЬКО для иконки в трее —
+его catflip.py загружает напрямую из PNG во время работы, этот скрипт
+его не трогает. Всё остальное (exe, Пуск, рабочий стол, сам
+инсталлятор и его мастер) — картинка cat-flip.png.
+"""
 import os
 
 from PIL import Image
 
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw')
-_LOGO     = Image.open(os.path.join(_DIR, 'cat-flip-logo.png')).convert('RGBA')  # трей, рабочий стол, меню Пуск
-_WIZARD_SRC = Image.open(os.path.join(_DIR, 'cat-flip.png')).convert('RGBA')     # картинки инсталлятора
+_SRC = Image.open(os.path.join(_DIR, 'cat-flip.png')).convert('RGBA')
 
 ICO_SIZES = [16, 32, 48, 64, 128, 256]
 
@@ -31,13 +36,13 @@ def _square(src: Image.Image) -> Image.Image:
     return canvas
 
 
-# icon.ico — трей, ярлыки рабочего стола и меню Пуск
-_square(_LOGO).save('icon.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES])
+# icon.ico — exe, ярлыки рабочего стола/меню Пуск, сам инсталлятор и деинсталлятор
+_square(_SRC).save('icon.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES])
 print('icon.ico created')
 
 # Картинки мастера Inno Setup
-_centered(_WIZARD_SRC, (164, 314)).save('wizard_large.bmp', format='BMP')
+_centered(_SRC, (164, 314)).save('wizard_large.bmp', format='BMP')
 print('wizard_large.bmp created')
 
-_centered(_WIZARD_SRC, (55, 58)).save('wizard_small.bmp', format='BMP')
+_centered(_SRC, (55, 58)).save('wizard_small.bmp', format='BMP')
 print('wizard_small.bmp created')
