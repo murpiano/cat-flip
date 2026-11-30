@@ -477,7 +477,7 @@ def toggle_startup(icon: Icon, item) -> None:
 
 def _resource_path(name: str) -> str:
     if getattr(sys, 'frozen', False):
-        return os.path.join(sys._MEIPASS, name)
+        return os.path.join(sys._MEIPASS, 'raw', name)
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw', name)
 
 

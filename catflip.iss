@@ -9,7 +9,9 @@ DefaultGroupName=CatFlip
 OutputDir=dist
 OutputBaseFilename=CatFlip-Setup
 SetupIconFile=icon.ico
-UninstallDisplayIcon={app}\catFlip.exe
+UninstallDisplayIcon={app}\icon.ico
+WizardImageFile=wizard_large.bmp
+WizardSmallImageFile=wizard_small.bmp
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -28,11 +30,12 @@ Name: "startup"; Description: "Запускать CatFlip вместе с Window
 
 [Files]
 Source: "dist\catFlip.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\CatFlip"; Filename: "{app}\catFlip.exe"
+Name: "{group}\CatFlip"; Filename: "{app}\catFlip.exe"; IconFilename: "{app}\icon.ico"
 Name: "{group}\Удалить CatFlip"; Filename: "{uninstallexe}"
-Name: "{commondesktop}\CatFlip"; Filename: "{app}\catFlip.exe"; Tasks: desktopicon
+Name: "{commondesktop}\CatFlip"; Filename: "{app}\catFlip.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; \
