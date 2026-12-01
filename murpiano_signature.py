@@ -8,19 +8,25 @@ snippet.html): кот оживает при наведении — развор�
 золотое свечение.
 
 Геометрия (контуры кота, фортепиано, подушечек лапы) — тот же вектор,
-что и в snippet.html, растянутый в полигоны для Canvas; см.
-murpiano_signature_data.py (сгенерирован extract_signature_paths.py
-из murpiano-brand, см. комментарий в начале того файла). Тайминги,
-пружина наклона имени и процедурный расчёт формы лапы (_render_paw)
-переведены построчно с исходного JS в snippet.html.
+что и в snippet.html, растянутый в полигоны; см. murpiano_signature_data.py
+(сгенерирован extract_signature_paths.py из murpiano-brand, см. комментарий
+в начале того файла). Тайминги, пружина наклона имени и процедурный расчёт
+формы лапы (_render_paw) переведены построчно с исходного JS в snippet.html.
+
+Рендер — композитный растр через Pillow, а не нативные фигуры Canvas:
+Tk Canvas не умеет сглаживание (anti-aliasing) и альфа-смешение, поэтому
+контуры кота рисуются с 4-кратным суперсэмплингом и уменьшаются с
+Image.LANCZOS (даёт гладкие края вместо "лесенки"), а переходы покой/анфас,
+появление лапы и подушечек — настоящий альфа-кроссфейд (700/180/100 мс —
+те же длительности, что transition в snippet.html), а не мгновенная
+смена видимости. Получившийся кадр выводится как одна PhotoImage поверх
+Canvas, обновляемая каждый тик (60 fps).
 
 Упрощения относительно браузерной версии (осознанные, см. по месту):
-- нет кросс-фейда покой/анфас — жёсткое переключение видимости вместо
-  плавного opacity (Tkinter Canvas не умеет альфа-смешение);
 - SVG-маски (tail-clearance, moving-foreleg) не воспроизведены — они
   нужны только для того, что в любом случае перекрывает непрозрачная
   группа клавиш, рисуемая поверх каждый кадр;
-- свечение — перекраска обводки плашки и глаз, а не настоящий blur;
+- свечение плашки — перекраска обводки, а не настоящий blur;
 - фокус с клавиатуры не поддержан (только курсор мыши).
 
 Палитра фиксирована по BRAND.md §5 и не меняется темой хоста: фон
@@ -36,6 +42,8 @@ import re
 import sys
 import tkinter as tk
 import webbrowser
+
+from PIL import Image, ImageDraw, ImageTk
 
 import murpiano_signature_data as _D
 
@@ -62,6 +70,12 @@ SWAT_PERIOD_MS   = 500.0
 GLOW_PERIOD_MS   = 3200.0
 EYE_FADE_MS      = 1400.0
 RELEASE_MS       = 1300.0
+
+AWAKE_FADE_MS = 700.0   # transition opacity кроты idle/hello в snippet.html
+PAW_FADE_MS   = 180.0   # transition opacity .mp-cat--paw
+PAD_FADE_MS   = 100.0   # transition opacity .mp-cat--pads
+
+SUPERSAMPLE = 4  # суперсэмплинг для сглаживания (Tk Canvas antialiasing не умеет)
 
 # ---------------------------------------------------------------------------
 # SVG-путь -> полигон (растяжка кривых в отрезки прямых)
@@ -144,6 +158,7 @@ def _xf(pts, ox, oy, angle_deg):
 def _mix(a, b, t): return a + (b - a) * t
 def _mix_pt(a, b, t): return (_mix(a[0], b[0], t), _mix(a[1], b[1], t))
 def _ease_out(t): return 1 - (1 - t) ** 3
+def _ease_io(t): return t * t * (3 - 2 * t)  # smoothstep — приближение cubic-bezier(.45,0,.25,1)
 
 
 def _reduced_motion():
@@ -156,6 +171,26 @@ def _reduced_motion():
         return not bool(val.value)
     except Exception:
         return False
+
+
+def _fade(img, factor):
+    """Копия RGBA-слоя с альфа-каналом, умноженным на factor (None — слой пуст)."""
+    if factor <= 0.0005:
+        return None
+    if factor >= 0.9995:
+        return img
+    r, g, b, a = img.split()
+    a = a.point(lambda v, f=factor: int(v * f))
+    return Image.merge('RGBA', (r, g, b, a))
+
+
+def _approach(cur, target, dt_ms, duration_ms):
+    step = dt_ms / duration_ms
+    if cur < target:
+        return min(target, cur + step)
+    if cur > target:
+        return max(target, cur - step)
+    return cur
 
 
 # ---------------------------------------------------------------------------
@@ -270,40 +305,40 @@ class MurpianoSignature(tk.Frame):
         self._name_item = cv.create_text(pad_x + label_w, plaque_h / 2, text='murpiano',
                                           font=name_font, anchor='w', fill=PLAQUE_TEXT, angle=0)
 
-        def P(pts):
-            out = []
-            for sx, sy in pts:
-                out.append(self._mark_ox + sx * scale)
-                out.append(self._mark_oy + sy * scale)
-            return out
+        # --- растровый "кот" — суперсэмплинг для сглаживания, см. docstring ---
+        self._ss = SUPERSAMPLE
+        self._scale_work = scale * self._ss
+        self._work_w = max(1, round(mark_w * self._ss))
+        self._work_h = max(1, round(mark_h * self._ss))
+        self._mark_w_px = max(1, round(mark_w))
+        self._mark_h_px = max(1, round(mark_h))
 
-        self._P = P
-        self._idle_items = [
-            cv.create_polygon(P(_IDLE_MAIN), fill=CAT_BLACK, outline=''),
-            cv.create_polygon(P(_IDLE_NOTCH), fill=bg, outline=''),
-        ] + [cv.create_polygon(P(sp), fill=CAT_WHITE, outline='') for sp in _IDLE_WHITES]
+        def PW(pts):
+            sw = self._scale_work
+            return [(x * sw, y * sw) for x, y in pts]
+        self._PW = PW
 
-        self._hello_items = [
-            cv.create_polygon(P(_HELLO_TAIL), fill=CAT_BLACK, outline=''),
-            cv.create_polygon(P(_HELLO_MAIN), fill=CAT_BLACK, outline=''),
-            cv.create_polygon(P(_EARS), fill=CAT_BLACK, outline=''),
-        ]
-        for it in self._hello_items:
-            cv.itemconfigure(it, state='hidden')
+        self._idle_layer = Image.new('RGBA', (self._work_w, self._work_h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(self._idle_layer)
+        d.polygon(PW(_IDLE_MAIN), fill=CAT_BLACK)
+        d.polygon(PW(_IDLE_NOTCH), fill=(0, 0, 0, 0))
+        for sp in _IDLE_WHITES:
+            d.polygon(PW(sp), fill=CAT_WHITE)
 
-        cv.create_polygon(P(_PIANO_BED), fill=CAT_BLACK, outline='')
+        self._hello_layer = Image.new('RGBA', (self._work_w, self._work_h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(self._hello_layer)
+        d.polygon(PW(_HELLO_TAIL), fill=CAT_BLACK)
+        d.polygon(PW(_HELLO_MAIN), fill=CAT_BLACK)
+        d.polygon(PW(_EARS), fill=CAT_BLACK)
+
+        self._piano_layer = Image.new('RGBA', (self._work_w, self._work_h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(self._piano_layer)
+        d.polygon(PW(_PIANO_BED), fill=CAT_BLACK)
         for sp in _PIANO_WHITES:
-            cv.create_polygon(P(sp), fill=CAT_WHITE, outline='')
+            d.polygon(PW(sp), fill=CAT_WHITE)
 
-        self._eye_l = cv.create_oval(0, 0, 0, 0, fill=CAT_WHITE, outline='', state='hidden')
-        self._eye_r = cv.create_oval(0, 0, 0, 0, fill=CAT_WHITE, outline='', state='hidden')
-
-        self._foreleg_item = cv.create_polygon([0, 0], fill=CAT_BLACK, outline='', state='hidden')
-        self._shoulder_item = cv.create_polygon([0, 0], fill=CAT_BLACK, outline='', state='hidden')
-        self._elbow_item = cv.create_oval(0, 0, 0, 0, fill=CAT_BLACK, outline='', state='hidden')
-        self._pawhead_item = cv.create_polygon([0, 0], fill=CAT_BLACK, outline='', state='hidden')
-        self._pad_items = [cv.create_polygon([0, 0], fill=PAD_COLOR, outline=CAT_BLACK, state='hidden')
-                            for _ in range(5)]
+        self._mark_item = cv.create_image(self._mark_ox, self._mark_oy, anchor='nw')
+        self._mark_photo = None
 
         # --- состояние анимации ---
         self._hovering = False
@@ -312,6 +347,7 @@ class MurpianoSignature(tk.Frame):
         self._hunting = False
         self._pointer = None
         self._paw = list(TUCKED)
+        self._paw_rotation = 0.0
         self._planted = False
         self._name_angle = 0.0
         self._name_velocity = 0.0
@@ -327,11 +363,16 @@ class MurpianoSignature(tk.Frame):
         self._paw_visible = False
         self._lean = False
         self._eye_offsets = [(0.0, 0.0), (0.0, 0.0)]
+        self._awake_progress = 0.0
+        self._paw_alpha = 0.0
+        self._pad_alpha = 0.0
 
         cv.bind('<Enter>', self._on_enter)
         cv.bind('<Leave>', self._on_leave)
         cv.bind('<Motion>', self._on_motion)
         cv.bind('<Button-1>', lambda e: webbrowser.open(LINK_URL))
+
+        self._draw_mark_frame()  # исходный кадр покоя — без ожидания первого тика
 
     # ------------------------------------------------------------------
     def _rounded_rect(self, x1, y1, x2, y2, r, **kw):
@@ -391,8 +432,6 @@ class MurpianoSignature(tk.Frame):
         if next_state:
             self._planted = False
             self._swat_started = self._now_ms()
-        for it in self._pad_items:
-            self.canvas.itemconfigure(it, state='normal' if next_state else 'hidden')
         if self._pointer:
             self._update_eyes(*self._pointer)
 
@@ -445,30 +484,14 @@ class MurpianoSignature(tk.Frame):
         return f'#{int(_mix(r1,r2,t)):02x}{int(_mix(g1,g2,t)):02x}{int(_mix(b1,b2,t)):02x}'
 
     def _apply_glow(self, now):
-        glow, eye = self._glow_frame(now)
+        glow, _eye = self._glow_frame(now)
         self.canvas.itemconfigure(self._plaque, outline=self._blend(PLAQUE_BORDER, GLOW_COLOR, glow),
                                    width=1 + glow)
-        if not self._eyes_on:
-            return
-        if self._hunting:
-            ox, oy = self._eye_offsets[0]
-            self._place_eye(self._eye_l, 39.0 + ox, 57.0 + oy, 6.5, HUNT_COLOR)
-            self._place_eye(self._eye_r, 67.0 + ox, 57.0 + oy, 6.5, HUNT_COLOR)
-            return
-        for item, (x0, y0, x1, y1), (ox, oy) in (
-            (self._eye_l, EYE_SPECS[0], self._eye_offsets[0]),
-            (self._eye_r, EYE_SPECS[1], self._eye_offsets[1]),
-        ):
-            r = _mix(1, 3.5, eye)
-            cx, cy = _mix(x0, x1, eye) + ox, _mix(y0, y1, eye) + oy
-            self._place_eye(item, cx, cy, r, CAT_WHITE)
 
-    def _place_eye(self, item, svg_cx, svg_cy, svg_r, color):
-        cx = self._mark_ox + svg_cx * self._scale
-        cy = self._mark_oy + svg_cy * self._scale
-        r = svg_r * self._scale
-        self.canvas.coords(item, cx - r, cy - r, cx + r, cy + r)
-        self.canvas.itemconfigure(item, fill=color, state='normal')
+    def _draw_eye(self, draw, svg_cx, svg_cy, svg_r, color):
+        sw = self._scale_work
+        cx, cy, r = svg_cx * sw, svg_cy * sw, svg_r * sw
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=color)
 
     # ------------------------------------------------------------------
     def _update_eyes(self, px, py):
@@ -513,41 +536,72 @@ class MurpianoSignature(tk.Frame):
                 self._name_angle, self._name_velocity = target, 0.0
         self.canvas.itemconfigure(self._name_item, angle=-self._name_angle)
 
-    def _render_paw_canvas(self, x, y, rotation):
-        pts, shoulder, paw_head, elbow = _render_paw(x, y, rotation)
-        self.canvas.coords(self._foreleg_item, *self._P(pts))
-        self.canvas.itemconfigure(self._foreleg_item, state='normal')
+    # ------------------------------------------------------------------
+    def _draw_mark_frame(self):
+        now = self._now_ms()
+        W, H = self._work_w, self._work_h
+        frame = Image.new('RGBA', (W, H), (0, 0, 0, 0))
 
-        sh_poly = _ellipse_poly(shoulder['cx'], shoulder['cy'], shoulder['rx'], shoulder['ry'], shoulder['angle'])
-        self.canvas.coords(self._shoulder_item, *self._P(sh_poly))
-        self.canvas.itemconfigure(self._shoulder_item, state='normal')
+        aw = _ease_io(self._awake_progress)
+        idle_l = _fade(self._idle_layer, 1.0 - aw)
+        if idle_l is not None:
+            frame.alpha_composite(idle_l)
+        hello_l = _fade(self._hello_layer, aw)
+        if hello_l is not None:
+            frame.alpha_composite(hello_l)
+        frame.alpha_composite(self._piano_layer)
 
-        er = 15 * self._scale
-        ex = self._mark_ox + elbow[0] * self._scale
-        ey = self._mark_oy + elbow[1] * self._scale
-        self.canvas.coords(self._elbow_item, ex - er, ey - er, ex + er, ey + er)
-        self.canvas.itemconfigure(self._elbow_item, state='normal')
+        if self._eyes_on:
+            draw = ImageDraw.Draw(frame)
+            _glow, eye = self._glow_frame(now)
+            if self._hunting:
+                ox, oy = self._eye_offsets[0]
+                self._draw_eye(draw, 39.0 + ox, 57.0 + oy, 6.5, HUNT_COLOR)
+                self._draw_eye(draw, 67.0 + ox, 57.0 + oy, 6.5, HUNT_COLOR)
+            else:
+                for (x0, y0, x1, y1), (ox, oy) in zip(EYE_SPECS, self._eye_offsets):
+                    r = _mix(1, 3.5, eye)
+                    cx, cy = _mix(x0, x1, eye) + ox, _mix(y0, y1, eye) + oy
+                    self._draw_eye(draw, cx, cy, r, CAT_WHITE)
 
-        ox = self._mark_ox + paw_head['x'] * self._scale
-        oy = self._mark_oy + paw_head['y'] * self._scale
-        head_poly = _xf(_ellipse_poly(_PAW_HEAD_ELLIPSE[0], _PAW_HEAD_ELLIPSE[1],
-                                       _PAW_HEAD_ELLIPSE[2], _PAW_HEAD_ELLIPSE[3]),
-                         0, 0, paw_head['angle'])
-        head_poly = [(ox + x * self._scale, oy + y * self._scale) for x, y in head_poly]
-        flat = []
-        for x2, y2 in head_poly:
-            flat.append(x2); flat.append(y2)
-        self.canvas.coords(self._pawhead_item, *flat)
-        self.canvas.itemconfigure(self._pawhead_item, state='normal')
+        pw = _ease_io(self._paw_alpha)
+        if pw > 0.0005:
+            sw = self._scale_work
+            paw_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+            pdraw = ImageDraw.Draw(paw_layer)
+            pts, shoulder, paw_head, elbow = _render_paw(self._paw[0], self._paw[1], self._paw_rotation)
+            pdraw.polygon(self._PW(pts), fill=CAT_BLACK)
+            sh_poly = _ellipse_poly(shoulder['cx'], shoulder['cy'], shoulder['rx'], shoulder['ry'], shoulder['angle'])
+            pdraw.polygon(self._PW(sh_poly), fill=CAT_BLACK)
+            er = 15 * sw
+            ex, ey = elbow[0] * sw, elbow[1] * sw
+            pdraw.ellipse((ex - er, ey - er, ex + er, ey + er), fill=CAT_BLACK)
+            head_poly = _xf(_ellipse_poly(*_PAW_HEAD_ELLIPSE), 0, 0, paw_head['angle'])
+            ox, oy = paw_head['x'] * sw, paw_head['y'] * sw
+            pdraw.polygon([(ox + x * sw, oy + y * sw) for x, y in head_poly], fill=CAT_BLACK)
 
-        if self._hunting:
-            pad_shapes = [_PADS_PATH] + [_ellipse_poly(cx, cy, rx, ry) for cx, cy, rx, ry in _D.PADS_ELLIPSES]
-            for item, shape in zip(self._pad_items, pad_shapes):
-                rotated = _xf(shape, 0, 0, paw_head['angle'])
-                flat = []
-                for x2, y2 in rotated:
-                    flat.append(ox + x2 * self._scale); flat.append(oy + y2 * self._scale)
-                self.canvas.coords(item, *flat)
+            pd = _ease_io(self._pad_alpha)
+            if pd > 0.0005:
+                pad_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+                pdraw2 = ImageDraw.Draw(pad_layer)
+                pad_shapes = [_PADS_PATH] + [_ellipse_poly(cx, cy, rx, ry) for cx, cy, rx, ry in _D.PADS_ELLIPSES]
+                outline_w = max(1, round(self._ss * 0.9))
+                for shape in pad_shapes:
+                    rotated = _xf(shape, 0, 0, paw_head['angle'])
+                    poly = [(ox + x * sw, oy + y * sw) for x, y in rotated]
+                    pdraw2.polygon(poly, fill=PAD_COLOR)
+                    pdraw2.line(poly + [poly[0]], fill=CAT_BLACK, width=outline_w, joint='curve')
+                pad_l = _fade(pad_layer, pd)
+                if pad_l is not None:
+                    paw_layer.alpha_composite(pad_l)
+
+            faded = _fade(paw_layer, pw)
+            if faded is not None:
+                frame.alpha_composite(faded)
+
+        small = frame.resize((self._mark_w_px, self._mark_h_px), Image.LANCZOS)
+        self._mark_photo = ImageTk.PhotoImage(small)
+        self.canvas.itemconfigure(self._mark_item, image=self._mark_photo)
 
     # ------------------------------------------------------------------
     def _animate(self):
@@ -555,6 +609,11 @@ class MurpianoSignature(tk.Frame):
         dt = min(50, max(1, now - self._last_frame)) if self._last_frame else 16
         self._last_frame = now
         self._apply_glow(now)
+
+        self._awake_progress = _approach(self._awake_progress, 1.0 if self._awake else 0.0, dt, AWAKE_FADE_MS)
+        self._paw_alpha = _approach(self._paw_alpha, 1.0 if (self._awake and self._paw_visible) else 0.0,
+                                     dt, PAW_FADE_MS)
+        self._pad_alpha = _approach(self._pad_alpha, 1.0 if self._hunting else 0.0, dt, PAD_FADE_MS)
 
         paw_visible = self._awake and self._paw_visible
         goal = list(self._name_contact()) if paw_visible else list(TUCKED)
@@ -600,10 +659,11 @@ class MurpianoSignature(tk.Frame):
                 self._paw[0], self._paw[1] = moving
             paw_rotation = self._name_angle
 
-        if self._awake or self._hunting or self._paw_visible:
-            self._render_paw_canvas(self._paw[0], self._paw[1], paw_rotation)
+        self._paw_rotation = paw_rotation
+        self._draw_mark_frame()
 
-        if (not self._awake and self._name_angle == 0 and self._name_velocity == 0
+        if (not self._awake and self._awake_progress <= 0.001 and self._paw_alpha <= 0.001
+                and self._pad_alpha <= 0.001 and self._name_angle == 0 and self._name_velocity == 0
                 and self._glow_state == 'idle'):
             self._frame_running = False
             self._last_frame = None
@@ -616,10 +676,6 @@ class MurpianoSignature(tk.Frame):
         if self._awake:
             return
         self._awake = True
-        for it in self._idle_items:
-            self.canvas.itemconfigure(it, state='hidden')
-        for it in self._hello_items:
-            self.canvas.itemconfigure(it, state='normal')
         if not self._frame_running:
             self._frame_running = True
             self._last_frame = None
@@ -645,11 +701,4 @@ class MurpianoSignature(tk.Frame):
         self._planted = False
         self._cancel_timers()
         self._eyes_on = self._paw_visible = self._lean = False
-        for it in self._hello_items:
-            self.canvas.itemconfigure(it, state='hidden')
-        for it in self._idle_items:
-            self.canvas.itemconfigure(it, state='normal')
-        for it in (self._eye_l, self._eye_r, self._foreleg_item, self._shoulder_item,
-                   self._elbow_item, self._pawhead_item, *self._pad_items):
-            self.canvas.itemconfigure(it, state='hidden')
         self._reset_eyes()
