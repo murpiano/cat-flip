@@ -54,7 +54,7 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.5.0'
+APP_VERSION = '2.5.1'
 
 
 def load_config() -> dict:
