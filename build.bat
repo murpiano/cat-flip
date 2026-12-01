@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo [CatFlip] Installing dependencies...
-pip install pynput pyperclip pystray Pillow pyinstaller --quiet
+pip install pynput pyperclip pystray Pillow pywebview pyinstaller --quiet
 
 echo [CatFlip] Generating icon...
 python generate_icon.py
@@ -13,10 +13,13 @@ pyinstaller ^
   --name catFlip ^
   --icon icon.ico ^
   --add-data "raw/cat-flip-logo.png;raw" ^
+  --add-data "web/settings.html;web" ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
   --hidden-import pynput.mouse._win32 ^
   --hidden-import PIL._imaging ^
+  --collect-all webview ^
+  --collect-all clr_loader ^
   catflip.py
 
 if not exist dist\catFlip.exe (
