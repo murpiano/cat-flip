@@ -7,6 +7,7 @@ import os
 import time
 import threading
 import ctypes
+import logging
 import winreg
 
 import pyperclip
@@ -398,6 +399,7 @@ class _SettingsBridge:
         self._loaded_evt = threading.Event()
         self._done_evt = threading.Event()
         self._capture_stop: 'threading.Event | None' = None
+        self.quitting = False
 
     def get_startup(self) -> bool:
         return is_startup_enabled()
@@ -406,7 +408,7 @@ class _SettingsBridge:
         set_startup(enabled)
         self._startup_cache = enabled
 
-    def finish(self, hotkey: str, startup: bool) -> None:
+    def _finish(self, hotkey: str, startup: bool) -> None:
         self.result = (hotkey, startup)
         if self._capture_stop is not None:
             self._capture_stop.set()
@@ -416,9 +418,13 @@ class _SettingsBridge:
         self._loaded_evt.set()
 
     def _on_closing(self) -> bool:
-        # Крестик не уничтожает окно (оно persistent) — только прячет его,
-        # зафиксировав текущее превью-состояние хоткея/чекбокса.
-        self.finish(self.result[0], self._startup_cache)
+        # Во время реального выхода/завершения работы Windows крестик должен
+        # закрыть окно, а не отменять закрытие (иначе блокируется shutdown/
+        # logoff — см. финальное ревью). При обычном клике на крестик окно
+        # persistent — просто прячется.
+        if self.quitting:
+            return True
+        self._finish(self.result[0], self._startup_cache)
         if _webview_window is not None:
             _webview_window.hide()
         return False
@@ -436,6 +442,22 @@ class _SettingsBridge:
 
 _webview_window: 'webview.Window | None' = None
 _settings_bridge: '_SettingsBridge | None' = None
+_settings_lock = threading.Lock()
+
+
+def _install_shutdown_override(window: 'webview.Window') -> None:
+    """Позволяет Windows закрыть скрытое окно при shutdown/logoff, даже
+    если наш closing-обработчик (persistent-окно) обычно отменяет закрытие."""
+    try:
+        from System.Windows.Forms import CloseReason
+
+        def _on_form_closing(sender, args):
+            if args.CloseReason != CloseReason.UserClosing:
+                args.Cancel = False
+
+        window.native.FormClosing += _on_form_closing
+    except Exception:
+        pass
 
 
 def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool]':
@@ -443,22 +465,45 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
     window = _webview_window
     assert bridge is not None and window is not None
 
-    bridge.result = (current_hotkey, startup_enabled)
-    bridge._startup_cache = startup_enabled
-    bridge._done_evt = threading.Event()
+    if not _settings_lock.acquire(blocking=False):
+        # Окно уже открыто — просто показать его поверх, не трогая
+        # уже идущий захват хоткея и его bridge.
+        try:
+            window.show()
+        except Exception:
+            pass
+        return (current_hotkey, startup_enabled)
 
-    stop_evt = threading.Event()
-    bridge._capture_stop = stop_evt
-    threading.Thread(target=_capture_loop, args=(bridge._on_combo, stop_evt), daemon=True).start()
+    try:
+        bridge.result = (current_hotkey, startup_enabled)
+        bridge._startup_cache = startup_enabled
+        bridge._done_evt = threading.Event()
 
-    bridge._loaded_evt.wait(timeout=10)
-    window.evaluate_js(f'setHotkeyPreview({json.dumps(current_hotkey)})')
-    window.evaluate_js(f'setStartupChecked({json.dumps(startup_enabled)})')
-    window.show()
+        stop_evt = threading.Event()
+        bridge._capture_stop = stop_evt
+        threading.Thread(target=_capture_loop, args=(bridge._on_combo, stop_evt), daemon=True).start()
 
-    bridge._done_evt.wait()
-    stop_evt.set()
-    return bridge.result
+        try:
+            loaded = bridge._loaded_evt.wait(timeout=10)
+            if not loaded:
+                raise TimeoutError('окно настроек не загрузилось за 10с')
+            window.evaluate_js(f'setHotkeyPreview({json.dumps(current_hotkey)})')
+            window.evaluate_js(f'setStartupChecked({json.dumps(startup_enabled)})')
+            window.show()
+            bridge._done_evt.wait()
+            return bridge.result
+        except Exception:
+            logging.exception('[CatFlip] окно настроек недоступно')
+            if _tray_icon is not None:
+                try:
+                    _tray_icon.notify('Не удалось открыть окно настроек (WebView2 недоступен).', 'CatFlip')
+                except Exception:
+                    pass
+            return (current_hotkey, startup_enabled)
+        finally:
+            stop_evt.set()
+    finally:
+        _settings_lock.release()
 
 
 def open_settings(icon: Icon, item) -> None:
@@ -471,18 +516,22 @@ def open_settings(icon: Icon, item) -> None:
                 pass
             _hk_listener = None
 
-        new_hk, startup_enabled = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
-        set_startup(startup_enabled)
+        try:
+            new_hk, startup_enabled = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
+            set_startup(startup_enabled)
 
-        if new_hk and new_hk != CURRENT_HOTKEY:
-            cfg = load_config()
-            cfg['hotkey'] = new_hk
-            save_config(cfg)
-            register_hotkey(new_hk)
-            icon.title = f'CatFlip  —  {new_hk}'
-        else:
-            register_hotkey(CURRENT_HOTKEY)
-        icon.update_menu()
+            if new_hk and new_hk != CURRENT_HOTKEY:
+                cfg = load_config()
+                cfg['hotkey'] = new_hk
+                save_config(cfg)
+                register_hotkey(new_hk)
+                icon.title = f'CatFlip  —  {new_hk}'
+            else:
+                register_hotkey(CURRENT_HOTKEY)
+            icon.update_menu()
+        finally:
+            if _hk_listener is None:
+                register_hotkey(CURRENT_HOTKEY)
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -522,17 +571,17 @@ _tray_icon: 'Icon | None' = None
 
 
 def _quit(icon: Icon) -> None:
+    icon.visible = False   # NIM_DELETE сразу, а не в конце _mainloop после icon.stop()
     icon.stop()
     if _hk_listener is not None:
         try:
             _hk_listener.stop()
         except Exception:
             pass
+    if _settings_bridge is not None:
+        _settings_bridge.quitting = True
     if _webview_window is not None:
         _webview_window.destroy()
-    # webview.start() не гарантированно возвращается сразу после
-    # destroy() последнего окна (подтверждено на спайке) — не оставляем
-    # процесс висеть в хвосте main().
     os._exit(0)
 
 
@@ -573,9 +622,10 @@ def main() -> None:
     )
     _webview_window.events.loaded += _settings_bridge._on_loaded
     _webview_window.events.closing += _settings_bridge._on_closing
+    _webview_window.events.loaded += lambda: _install_shutdown_override(_webview_window)
 
     _tray_icon.run_detached()
-    webview.start()
+    webview.start(private_mode=False, storage_path=os.path.join(_CFG_DIR, 'webview'))
 
     if _hk_listener is not None:
         try:
