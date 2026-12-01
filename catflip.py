@@ -54,7 +54,7 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.5.1'
+APP_VERSION = '2.5.2'
 
 
 def load_config() -> dict:
@@ -361,7 +361,7 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
         name = _key_to_internal(key)
         if name == 'esc':
             update_cb(None)
-            return False
+            return
         if name:
             mods = [m for m in ('ctrl', 'shift', 'alt') if m in held]
             update_cb('+'.join(mods + [name]))
@@ -381,7 +381,7 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
 # Окно настроек: горячая клавиша + автозапуск
 # ---------------------------------------------------------------------------
 
-def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool] | None':
+def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool]':
     import tkinter as tk
     from tkinter import ttk
     from PIL import ImageTk
@@ -392,11 +392,10 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
     COL_TEXT    = '#eef2f8'
     COL_SUBTEXT = '#8a98b8'
     COL_ACCENT  = '#1b9cf0'
-    COL_ACCENT_HOVER = '#1583cc'
     COL_WHITE   = '#ffffff'
     COL_PANEL   = '#1a2740'
 
-    result    = [None]
+    result    = [(current_hotkey, startup_enabled)]
     previewed = [current_hotkey]
     stop_evt  = threading.Event()
     _imgs     = []  # хранить ссылки на PhotoImage, иначе сборщик мусора их уничтожит
@@ -425,38 +424,12 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
               indicatorcolor=[('selected', COL_ACCENT), ('!selected', COL_WHITE)],
               bordercolor=[('!disabled', COL_BORDER)])
 
-    style.configure('CFPrimary.TButton', background=COL_ACCENT, foreground=COL_WHITE,
-                    font=('Segoe UI', 10, 'bold'), borderwidth=0, relief='flat',
-                    padding=(20, 9))
-    style.map('CFPrimary.TButton',
-              background=[('active', COL_ACCENT_HOVER), ('pressed', COL_ACCENT_HOVER)])
-
-    style.configure('CFSecondary.TButton', background=COL_BG, foreground=COL_TEXT,
-                    font=('Segoe UI', 10), borderwidth=1, relief='solid',
-                    bordercolor=COL_BORDER, lightcolor=COL_BG, darkcolor=COL_BG,
-                    padding=(20, 8))
-    style.map('CFSecondary.TButton',
-              background=[('active', COL_PANEL)],
-              bordercolor=[('active', COL_ACCENT)])
-
     fr = tk.Frame(root, bg=COL_BG, padx=28, pady=22)
     fr.pack()
 
     def _hline(row):
         tk.Frame(fr, bg=COL_BORDER, height=1, bd=0, highlightthickness=0
                  ).grid(row=row, column=0, columnspan=2, sticky='ew', pady=10)
-
-    # --- Заголовок ---
-    header = tk.Frame(fr, bg=COL_BG)
-    header.grid(row=0, column=0, columnspan=2, sticky='w')
-    if _logo is not None:
-        _hdr_icon = ImageTk.PhotoImage(_logo.resize((26, 26), Image.LANCZOS))
-        _imgs.append(_hdr_icon)
-        tk.Label(header, image=_hdr_icon, bg=COL_BG, bd=0).pack(side='left', padx=(0, 10))
-    tk.Label(header, text='Настройки CatFlip', bg=COL_BG, fg=COL_TEXT,
-             font=('Segoe UI Semibold', 13)).pack(side='left')
-
-    _hline(row=1)
 
     # --- Горячая клавиша ---
     tk.Label(fr, text='Горячая клавиша', bg=COL_BG, fg=COL_TEXT,
@@ -492,41 +465,26 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
     ttk.Checkbutton(fr, text='Запускать вместе с Windows', variable=startup_var,
                     style='CF.TCheckbutton').grid(row=6, column=0, columnspan=2, sticky='w', pady=(6, 4))
 
-    _hline(row=7)
-
-    def _save():
+    def _finish():
         stop_evt.set()
         result[0] = (previewed[0], startup_var.get())
         root.destroy()
 
-    def _cancel():
-        stop_evt.set()
-        root.destroy()
-
     def _update(combo):
-        if combo is None:   # Esc — отмена
-            root.after(0, _cancel)
+        if combo is None:   # Esc — отменить попытку, окно остаётся открытым
             return
         previewed[0] = combo
         root.after(0, lambda: (cap_var.set(combo), _draw_keycap(combo)))
 
     threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
 
-    btn_row = tk.Frame(fr, bg=COL_BG)
-    btn_row.grid(row=8, column=0, columnspan=2, sticky='w', pady=(6, 4))
-    ttk.Button(btn_row, text='Сохранить', command=_save, style='CFPrimary.TButton'
-               ).pack(side='left', padx=(0, 8))
-    ttk.Button(btn_row, text='Отмена', command=_cancel, style='CFSecondary.TButton'
-               ).pack(side='left')
+    root.protocol('WM_DELETE_WINDOW', _finish)
 
     # Фирменная подпись murpiano — динамическая, фиксированный палитра/ссылка, см. BRAND.md
     from murpiano_signature import MurpianoSignature
-    _hline(row=9)
+    _hline(row=7)
     sig = MurpianoSignature(fr, bg=COL_BG)
-    sig.grid(row=10, column=0, columnspan=2, pady=(2, 2))
-
-    tk.Label(fr, text=f'CatFlip v{APP_VERSION}', bg=COL_BG, fg=COL_SUBTEXT, font=('Segoe UI', 8)
-             ).grid(row=11, column=0, columnspan=2, sticky='w', pady=(4, 0))
+    sig.grid(row=8, column=0, columnspan=2, pady=(2, 2))
 
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -547,13 +505,7 @@ def open_settings(icon: Icon, item) -> None:
                 pass
             _hk_listener = None
 
-        result = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
-
-        if result is None:
-            register_hotkey(CURRENT_HOTKEY)
-            return
-
-        new_hk, startup_enabled = result
+        new_hk, startup_enabled = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
         set_startup(startup_enabled)
 
         if new_hk and new_hk != CURRENT_HOTKEY:

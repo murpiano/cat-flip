@@ -306,16 +306,23 @@ class MurpianoSignature(tk.Frame):
                                           font=name_font, anchor='w', fill=PLAQUE_TEXT, angle=0)
 
         # --- растровый "кот" — суперсэмплинг для сглаживания, см. docstring ---
+        # Холст рендера занимает ВСЮ плашку, а не только контур кота: лапа
+        # при наведении тянется к имени и выходит за пределы своего "вьюпорта"
+        # (как overflow:visible у SVG в snippet.html) — если холст ограничить
+        # размером кота, вытянутая лапа будет обрезана.
         self._ss = SUPERSAMPLE
         self._scale_work = scale * self._ss
-        self._work_w = max(1, round(mark_w * self._ss))
-        self._work_h = max(1, round(mark_h * self._ss))
-        self._mark_w_px = max(1, round(mark_w))
-        self._mark_h_px = max(1, round(mark_h))
+        self._ox_work = self._mark_ox * self._ss
+        self._oy_work = self._mark_oy * self._ss
+        self._work_w = max(1, round(plaque_w * self._ss))
+        self._work_h = max(1, round(plaque_h * self._ss))
+        self._plaque_w_px = max(1, round(plaque_w))
+        self._plaque_h_px = max(1, round(plaque_h))
 
         def PW(pts):
             sw = self._scale_work
-            return [(x * sw, y * sw) for x, y in pts]
+            ox, oy = self._ox_work, self._oy_work
+            return [(ox + x * sw, oy + y * sw) for x, y in pts]
         self._PW = PW
 
         self._idle_layer = Image.new('RGBA', (self._work_w, self._work_h), (0, 0, 0, 0))
@@ -337,7 +344,7 @@ class MurpianoSignature(tk.Frame):
         for sp in _PIANO_WHITES:
             d.polygon(PW(sp), fill=CAT_WHITE)
 
-        self._mark_item = cv.create_image(self._mark_ox, self._mark_oy, anchor='nw')
+        self._mark_item = cv.create_image(0, 0, anchor='nw')
         self._mark_photo = None
 
         # --- состояние анимации ---
@@ -490,7 +497,9 @@ class MurpianoSignature(tk.Frame):
 
     def _draw_eye(self, draw, svg_cx, svg_cy, svg_r, color):
         sw = self._scale_work
-        cx, cy, r = svg_cx * sw, svg_cy * sw, svg_r * sw
+        cx = self._ox_work + svg_cx * sw
+        cy = self._oy_work + svg_cy * sw
+        r = svg_r * sw
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=color)
 
     # ------------------------------------------------------------------
@@ -574,10 +583,11 @@ class MurpianoSignature(tk.Frame):
             sh_poly = _ellipse_poly(shoulder['cx'], shoulder['cy'], shoulder['rx'], shoulder['ry'], shoulder['angle'])
             pdraw.polygon(self._PW(sh_poly), fill=CAT_BLACK)
             er = 15 * sw
-            ex, ey = elbow[0] * sw, elbow[1] * sw
+            ex, ey = self._ox_work + elbow[0] * sw, self._oy_work + elbow[1] * sw
             pdraw.ellipse((ex - er, ey - er, ex + er, ey + er), fill=CAT_BLACK)
             head_poly = _xf(_ellipse_poly(*_PAW_HEAD_ELLIPSE), 0, 0, paw_head['angle'])
-            ox, oy = paw_head['x'] * sw, paw_head['y'] * sw
+            ox = self._ox_work + paw_head['x'] * sw
+            oy = self._oy_work + paw_head['y'] * sw
             pdraw.polygon([(ox + x * sw, oy + y * sw) for x, y in head_poly], fill=CAT_BLACK)
 
             pd = _ease_io(self._pad_alpha)
@@ -599,7 +609,7 @@ class MurpianoSignature(tk.Frame):
             if faded is not None:
                 frame.alpha_composite(faded)
 
-        small = frame.resize((self._mark_w_px, self._mark_h_px), Image.LANCZOS)
+        small = frame.resize((self._plaque_w_px, self._plaque_h_px), Image.LANCZOS)
         self._mark_photo = ImageTk.PhotoImage(small)
         self.canvas.itemconfigure(self._mark_item, image=self._mark_photo)
 
