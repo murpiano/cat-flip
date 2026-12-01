@@ -54,7 +54,7 @@ _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
 DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.4.0'
+APP_VERSION = '2.5.0'
 
 
 def load_config() -> dict:
@@ -384,17 +384,17 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
 def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool] | None':
     import tkinter as tk
     from tkinter import ttk
-    import webbrowser
     from PIL import ImageTk
 
-    # Токены дизайна — тёплая светлая палитра в духе фирменной плашки murpiano
-    COL_BG      = '#f5f3ee'
-    COL_BORDER  = '#ddd7c8'
-    COL_TEXT    = '#272925'
-    COL_SUBTEXT = '#8c897d'
-    COL_ACCENT  = '#3b6e63'
-    COL_ACCENT_HOVER = '#2e564d'
+    # Токены дизайна — тёмно-синяя палитра в духе иконки в трее (чёрный круг, яркие синие стрелки)
+    COL_BG      = '#101a2c'
+    COL_BORDER  = '#293b58'
+    COL_TEXT    = '#eef2f8'
+    COL_SUBTEXT = '#8a98b8'
+    COL_ACCENT  = '#1b9cf0'
+    COL_ACCENT_HOVER = '#1583cc'
     COL_WHITE   = '#ffffff'
+    COL_PANEL   = '#1a2740'
 
     result    = [None]
     previewed = [current_hotkey]
@@ -436,7 +436,7 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
                     bordercolor=COL_BORDER, lightcolor=COL_BG, darkcolor=COL_BG,
                     padding=(20, 8))
     style.map('CFSecondary.TButton',
-              background=[('active', '#eae7df')],
+              background=[('active', COL_PANEL)],
               bordercolor=[('active', COL_ACCENT)])
 
     fr = tk.Frame(root, bg=COL_BG, padx=28, pady=22)
@@ -479,7 +479,7 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
         # которое чинит именно раскладку клавиатуры
         keycap.delete('all')
         _rounded_rect(keycap, 5, 7, KEY_W - 3, KEY_H - 1, 12, fill=COL_BORDER, outline='')
-        _rounded_rect(keycap, 2, 2, KEY_W - 6, KEY_H - 6, 12, fill=COL_WHITE, outline=COL_ACCENT, width=2)
+        _rounded_rect(keycap, 2, 2, KEY_W - 6, KEY_H - 6, 12, fill=COL_PANEL, outline=COL_ACCENT, width=2)
         keycap.create_text((KEY_W - 4) // 2, (KEY_H - 4) // 2, text=text,
                             font=('Consolas', 13, 'bold'), fill=COL_ACCENT)
 
@@ -519,17 +519,11 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
     ttk.Button(btn_row, text='Отмена', command=_cancel, style='CFSecondary.TButton'
                ).pack(side='left')
 
-    # Фирменная подпись murpiano — фиксированный вид и ссылка, см. BRAND.md
-    sig_path = _resource_path('murpiano-signature@2x.png')
-    if os.path.exists(sig_path):
-        _hline(row=9)
-        sig_img = Image.open(sig_path).convert('RGBA')
-        sig_img = sig_img.resize((sig_img.width // 2, sig_img.height // 2), Image.LANCZOS)
-        sig_photo = ImageTk.PhotoImage(sig_img)
-        _imgs.append(sig_photo)
-        sig_label = tk.Label(fr, image=sig_photo, bg=COL_BG, bd=0, cursor='hand2')
-        sig_label.grid(row=10, column=0, columnspan=2, pady=(2, 2))
-        sig_label.bind('<Button-1>', lambda e: webbrowser.open('https://github.com/murpiano'))
+    # Фирменная подпись murpiano — динамическая, фиксированный палитра/ссылка, см. BRAND.md
+    from murpiano_signature import MurpianoSignature
+    _hline(row=9)
+    sig = MurpianoSignature(fr, bg=COL_BG)
+    sig.grid(row=10, column=0, columnspan=2, pady=(2, 2))
 
     tk.Label(fr, text=f'CatFlip v{APP_VERSION}', bg=COL_BG, fg=COL_SUBTEXT, font=('Segoe UI', 8)
              ).grid(row=11, column=0, columnspan=2, sticky='w', pady=(4, 0))
