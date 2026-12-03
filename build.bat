@@ -34,11 +34,9 @@ set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
     %ISCC% /DAppVersion=0.0.0-local catflip.iss
     echo.
-    echo Done:
-    echo   dist\catFlip.exe       — portable exe
-    echo   dist\CatFlip-Setup.exe — installer
+    echo Done: dist\CatFlip-Setup.exe
 ) else (
-    echo Inno Setup not found — skipping installer.
-    echo Done: dist\catFlip.exe
+    echo Inno Setup not found.
+    exit /b 1
 )
 pause
