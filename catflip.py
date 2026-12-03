@@ -56,7 +56,7 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.8.1'
+APP_VERSION = '2.8.2'
 
 
 _MUTEX_NAME = 'KeyFlipSingleInstance'

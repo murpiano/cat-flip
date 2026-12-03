@@ -30,7 +30,9 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Name: "startup"; Description: "Запускать KeyFlip вместе с Windows"; GroupDescription: "Параметры:"
 
 [Files]
-Source: "dist\keyFlip.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Сборка onedir: рядом с exe лежит папка _internal с интерпретатором и данными.
+Source: "dist\keyFlip\*"; DestDir: "{app}"; \
+  Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -51,6 +53,7 @@ Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; \
 Filename: "{cmd}"; Parameters: "/c taskkill /f /im keyFlip.exe"; Flags: runhidden
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
 Type: dirifempty; Name: "{app}"
 
 [Run]
