@@ -56,7 +56,33 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.8.0'
+APP_VERSION = '2.8.1'
+
+
+_MUTEX_NAME = 'KeyFlipSingleInstance'
+_instance_mutex = None   # handle держим до конца процесса, иначе мьютекс снимется
+
+
+def _acquire_single_instance() -> bool:
+    """False — копия уже запущена. Имя совпадает с AppMutex в catflip.iss:
+    по нему инсталлятор видит работающую копию. Без этой проверки вторая
+    копия падала на занятой первой папке профиля WebView2 — именно эту
+    ошибку показывал инсталлятор, запуская приложение поверх живого."""
+    global _instance_mutex
+    ERROR_ALREADY_EXISTS = 183
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateMutexW.restype  = ctypes.c_void_p
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    k32.CloseHandle.argtypes  = [ctypes.c_void_p]
+    handle = k32.CreateMutexW(None, False, _MUTEX_NAME)
+    err = ctypes.get_last_error()
+    if not handle:
+        return True
+    if err == ERROR_ALREADY_EXISTS:
+        k32.CloseHandle(handle)
+        return False
+    _instance_mutex = handle
+    return True
 
 
 def _version_gt(a: str, b: str) -> bool:
@@ -656,6 +682,10 @@ def main() -> None:
         print('[KeyFlip] Windows only.')
         sys.exit(1)
 
+    if not _acquire_single_instance():
+        print('[KeyFlip] уже запущен')
+        sys.exit(0)
+
     _migrate_config()
 
     cfg = load_config()
@@ -695,7 +725,19 @@ def main() -> None:
 
     _tray_icon.run_detached()
     threading.Thread(target=_check_for_updates, daemon=True).start()
-    webview.start(private_mode=False, storage_path=os.path.join(_CFG_DIR, 'webview'))
+    try:
+        webview.start(private_mode=False, storage_path=os.path.join(_CFG_DIR, 'webview'))
+    except Exception as exc:
+        # Без окна настроек утилита всё ещё полезна: хоткей и трей живут в
+        # своих потоках. Поэтому держим главный поток, а не падаем с
+        # traceback — windowed-сборка показала бы его пользователю диалогом.
+        _log(f'webview.start failed: {exc}')
+        if _tray_icon is not None:
+            try:
+                _tray_icon.notify('Окно настроек недоступно, хоткей работает.', 'KeyFlip')
+            except Exception:
+                pass
+        threading.Event().wait()
 
     if _hk_listener is not None:
         try:

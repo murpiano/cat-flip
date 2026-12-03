@@ -19,6 +19,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
+AppMutex=KeyFlipSingleInstance
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -42,6 +43,9 @@ Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; \
   ValueType: string; ValueName: "KeyFlip"; \
   ValueData: """{app}\keyFlip.exe"""; \
   Flags: uninsdeletevalue; Tasks: startup
+; Автозапуск прежнего имени поднимал бы вторую, старую копию параллельно.
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; \
+  ValueType: none; ValueName: "CatFlip"; Flags: deletevalue
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/c taskkill /f /im keyFlip.exe"; Flags: runhidden
@@ -50,6 +54,23 @@ Filename: "{cmd}"; Parameters: "/c taskkill /f /im keyFlip.exe"; Flags: runhidde
 Type: dirifempty; Name: "{app}"
 
 [Run]
+; runasoriginaluser: при установке с повышением без этого флага приложение
+; наследует права администратора — тогда настройки и автозапуск уходят в
+; профиль админа, а глобальный хоткей не доходит до обычных приложений.
 Filename: "{app}\keyFlip.exe"; \
   Description: "Запустить KeyFlip"; \
-  Flags: nowait postinstall skipifsilent
+  Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Обновление поверх работающей копии: файл занят, а запущенная из [Run]
+    новая копия конфликтовала бы с живой старой. }
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /f /im keyFlip.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /f /im catFlip.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
