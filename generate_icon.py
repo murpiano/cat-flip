@@ -15,9 +15,9 @@ import os
 
 from PIL import Image
 
-_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw')
-_LOGO    = Image.open(os.path.join(_DIR, 'cat-flip-logo.png')).convert('RGBA')
-_PICTURE = Image.open(os.path.join(_DIR, 'cat-flip.png')).convert('RGBA')
+_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', 'logo')
+_LOGO    = Image.open(os.path.join(_DIR, 'key-flip-logo.png')).convert('RGBA')
+_PICTURE = Image.open(os.path.join(_DIR, 'key-flip.png')).convert('RGBA')
 
 ICO_SIZES = [16, 32, 48, 64, 128, 256]
 

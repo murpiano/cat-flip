@@ -541,12 +541,12 @@ def open_settings(icon: Icon, item) -> None:
 
 def _resource_path(name: str) -> str:
     if getattr(sys, 'frozen', False):
-        return os.path.join(sys._MEIPASS, 'raw', name)
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'raw', name)
+        return os.path.join(sys._MEIPASS, 'resources', 'logo', name)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', 'logo', name)
 
 
 def create_icon() -> Image.Image:
-    path = _resource_path('cat-flip-logo.png')
+    path = _resource_path('key-flip-logo.png')
     if os.path.exists(path):
         img = Image.open(path).convert('RGBA')
         return img.resize((64, 64), Image.LANCZOS)

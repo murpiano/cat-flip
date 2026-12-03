@@ -12,7 +12,7 @@ pyinstaller ^
   --windowed ^
   --name catFlip ^
   --icon icon.ico ^
-  --add-data "raw/cat-flip-logo.png;raw" ^
+  --add-data "resources/logo/key-flip-logo.png;resources/logo" ^
   --add-data "web/settings.html;web" ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
