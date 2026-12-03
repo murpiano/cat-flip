@@ -8,7 +8,7 @@ python generate_icon.py
 
 echo [KeyFlip] Building keyFlip.exe...
 pyinstaller ^
-  --onefile ^
+  --onedir ^
   --windowed ^
   --name keyFlip ^
   --icon icon.ico ^
@@ -22,7 +22,7 @@ pyinstaller ^
   --collect-all clr_loader ^
   catflip.py
 
-if not exist dist\keyFlip.exe (
+if not exist dist\keyFlip\keyFlip.exe (
     echo ERROR: build failed.
     pause
     exit /b 1

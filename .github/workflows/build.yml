@@ -33,7 +33,7 @@ jobs:
       - name: Build exe
         run: |
           pyinstaller `
-            --onefile `
+            --onedir `
             --windowed `
             --name keyFlip `
             --icon icon.ico `
