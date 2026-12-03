@@ -2,8 +2,8 @@
 AppName=CatFlip
 AppVersion={#AppVersion}
 AppPublisher=murpiano
-AppPublisherURL=https://github.com/murpiano/cat-flip
-AppSupportURL=https://github.com/murpiano/cat-flip/issues
+AppPublisherURL=https://github.com/murpiano/key-flip
+AppSupportURL=https://github.com/murpiano/key-flip/issues
 DefaultDirName={autopf}\CatFlip
 DefaultGroupName=CatFlip
 OutputDir=dist

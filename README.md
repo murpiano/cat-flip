@@ -2,14 +2,14 @@
 
 Утилита для Windows: превращает текст, набранный не в той раскладке, в правильный — по одной горячей клавише.
 
-[![Release](https://img.shields.io/github/v/release/murpiano/cat-flip?color=informational)](https://github.com/murpiano/cat-flip/releases/latest)
+[![Release](https://img.shields.io/github/v/release/murpiano/key-flip?color=informational)](https://github.com/murpiano/key-flip/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
 [Что умеет](#что-умеет) · [Как это работает](#как-это-работает) · [Запуск из исходников](#запуск-из-исходников) · [Где что лежит](#где-что-лежит) · [Шероховатости](#шероховатости)
 
 ## Что умеет
 
-Скачай и запусти готовый `CatFlip-Setup.exe` из [последнего релиза](https://github.com/murpiano/cat-flip/releases/latest) — установка занимает одно окно, ничего настраивать не нужно. Выделяешь текст вроде «z jib,cz d cvtyt zpsrf», нажимаешь **Ctrl+Shift+\\** — получаешь «я ошибся в смене языка». Работает в обе стороны (RU→EN и EN→RU, направление определяется автоматически), регистр, знаки препинания и пробелы сохраняются. Горячую клавишу и автозапуск с Windows можно изменить в одном окне настроек из трея.
+Скачай и запусти готовый `CatFlip-Setup.exe` из [последнего релиза](https://github.com/murpiano/key-flip/releases/latest) — установка занимает одно окно, ничего настраивать не нужно. Выделяешь текст вроде «z jib,cz d cvtyt zpsrf», нажимаешь **Ctrl+Alt+Space** — получаешь «я ошибся в смене языка». Работает в обе стороны (RU→EN и EN→RU, направление определяется автоматически), регистр, знаки препинания и пробелы сохраняются. Горячую клавишу и автозапуск с Windows можно изменить в одном окне настроек из трея.
 
 ## Как это работает
 
@@ -28,8 +28,8 @@
 ## Запуск из исходников
 
 ```bash
-git clone https://github.com/murpiano/cat-flip.git
-cd cat-flip
+git clone https://github.com/murpiano/key-flip.git
+cd key-flip
 pip install -r requirements.txt
 
 python catflip.py       # запуск напрямую
