@@ -47,6 +47,21 @@
       min-height: 46px;
       display: flex;
       align-items: center;
+      cursor: pointer;
+      transition: border-color 140ms, background 140ms;
+    }
+
+    .hotkey-box:hover {
+      border-color: #58a6ff;
+    }
+
+    .hotkey-box.capturing {
+      border-color: #58a6ff;
+      background: #0d2440;
+      color: #8b949e;
+      font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+      font-size: 13px;
+      letter-spacing: 0;
     }
 
     .hotkey-hint {
@@ -80,34 +95,11 @@
 
     .footer {
       display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
+      align-items: center;
+      justify-content: center;
       margin-top: 20px;
       padding-top: 16px;
       border-top: 1px solid #21262d;
-    }
-
-    .close-btn {
-      background: transparent;
-      border: 1px solid #30363d;
-      color: #8b949e;
-      border-radius: 6px;
-      padding: 7px 20px;
-      font-size: 13px;
-      font-family: inherit;
-      cursor: pointer;
-      transition: background 140ms, color 140ms, border-color 140ms;
-    }
-
-    .close-btn:hover {
-      background: #21262d;
-      color: #e6edf3;
-      border-color: #58a6ff;
-    }
-
-    .close-btn:active {
-      background: #30363d;
-      transition-duration: 80ms;
     }
 
     /* Static authorship badge */
@@ -189,7 +181,7 @@
     <div class="section">
       <div class="section-label">Горячая клавиша</div>
       <div class="hotkey-box" id="hotkey-display">…</div>
-      <div class="hotkey-hint">Нажмите новую комбинацию, чтобы изменить</div>
+      <div class="hotkey-hint" id="hotkey-hint">Нажмите на поле, чтобы изменить</div>
     </div>
     <div class="section">
       <div class="section-label">Система</div>
@@ -220,19 +212,21 @@
         </svg>
       </a>
     </span>
-
-    <button class="close-btn" id="close-btn">Закрыть</button>
   </div>
 
   <script>
+    var hotkeyBox  = document.getElementById('hotkey-display');
+    var hotkeyHint = document.getElementById('hotkey-hint');
+
     function setHotkeyPreview(combo) {
-      var el = document.getElementById('hotkey-display');
+      hotkeyBox.classList.remove('capturing');
+      hotkeyHint.textContent = 'Нажмите на поле, чтобы изменить';
       if (combo) {
-        el.textContent = combo.split('+').map(function(p) {
+        hotkeyBox.textContent = combo.split('+').map(function(p) {
           return p.charAt(0).toUpperCase() + p.slice(1);
         }).join(' + ');
       } else {
-        el.textContent = '…';
+        hotkeyBox.textContent = '…';
       }
     }
 
@@ -240,15 +234,17 @@
       document.getElementById('startup-cb').checked = !!enabled;
     }
 
+    hotkeyBox.addEventListener('click', function() {
+      if (!window.pywebview || !window.pywebview.api) return;
+      hotkeyBox.classList.add('capturing');
+      hotkeyBox.textContent = 'Нажмите комбинацию…';
+      hotkeyHint.textContent = 'Esc — отменить';
+      window.pywebview.api.start_capture();
+    });
+
     document.getElementById('startup-cb').addEventListener('change', function() {
       if (window.pywebview && window.pywebview.api) {
         window.pywebview.api.set_startup(this.checked);
-      }
-    });
-
-    document.getElementById('close-btn').addEventListener('click', function() {
-      if (window.pywebview && window.pywebview.api) {
-        window.pywebview.api.close();
       }
     });
   </script>
