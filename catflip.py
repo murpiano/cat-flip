@@ -53,7 +53,7 @@ def convert(text: str) -> str:
 _CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'CatFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
 _LOG      = os.path.join(_CFG_DIR, 'catflip.log')
-DEFAULT_HOTKEY  = 'ctrl+shift+backslash'
+DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
 APP_VERSION = '2.5.2'
