@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CatFlip — исправление текста с неправильной раскладкой клавиатуры."""
+"""KeyFlip — исправление текста с неправильной раскладкой клавиатуры."""
 
 import sys
 import json
@@ -50,13 +50,67 @@ def convert(text: str) -> str:
 # Конфигурация
 # ---------------------------------------------------------------------------
 
-_CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'CatFlip')
+_CFG_DIR  = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'KeyFlip')
 _CFG_FILE = os.path.join(_CFG_DIR, 'config.json')
-_LOG      = os.path.join(_CFG_DIR, 'catflip.log')
+_LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.5.2'
+APP_VERSION = '2.7.0'
+
+
+def _version_gt(a: str, b: str) -> bool:
+    try:
+        return tuple(int(x) for x in a.split('.')) > tuple(int(x) for x in b.split('.'))
+    except Exception:
+        return False
+
+
+_update_available: 'tuple[str, str] | None' = None   # (version_tag, download_url)
+
+
+def _check_for_updates() -> None:
+    global _update_available
+    import urllib.request
+    import json as _json
+    try:
+        url = 'https://api.github.com/repos/murpiano/key-flip/releases/latest'
+        req = urllib.request.Request(url, headers={'User-Agent': 'KeyFlip-updater'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = _json.loads(resp.read())
+        tag = data.get('tag_name', '').lstrip('v')
+        assets = data.get('assets', [])
+        dl_url = next((a['browser_download_url'] for a in assets
+                       if a['name'].lower().endswith('.exe')), None)
+        if tag and dl_url and _version_gt(tag, APP_VERSION):
+            _update_available = (tag, dl_url)
+            if _tray_icon is not None:
+                _tray_icon.update_menu()
+                try:
+                    _tray_icon.notify(f'Доступна версия {tag}', 'KeyFlip')
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _do_update() -> None:
+    if _update_available is None:
+        return
+    _, url = _update_available
+    import urllib.request, tempfile, subprocess
+    try:
+        tmp = tempfile.mktemp(suffix='.exe')
+        urllib.request.urlretrieve(url, tmp)
+        subprocess.Popen([tmp])
+        if _tray_icon is not None:
+            _quit(_tray_icon)
+    except Exception as exc:
+        if _tray_icon is not None:
+            try:
+                _tray_icon.notify(f'Ошибка обновления: {exc}', 'KeyFlip')
+            except Exception:
+                pass
 
 
 def load_config() -> dict:
@@ -73,16 +127,16 @@ def save_config(data: dict) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def _migrate_from_keyflip() -> None:
-    """Переносим настройки из старой папки KeyFlip, если CatFlip ещё не настроен."""
+def _migrate_config() -> None:
+    """Переносим настройки из папки CatFlip, если KeyFlip ещё не настроен."""
     if os.path.exists(_CFG_FILE):
         return
-    old_dir  = os.path.join(os.environ.get('APPDATA', ''), 'KeyFlip')
-    old_cfg  = os.path.join(old_dir, 'config.json')
+    old_dir = os.path.join(os.environ.get('APPDATA', ''), 'CatFlip')
+    old_cfg = os.path.join(old_dir, 'config.json')
     if os.path.exists(old_cfg):
         try:
-            os.makedirs(_CFG_DIR, exist_ok=True)
             import shutil
+            os.makedirs(_CFG_DIR, exist_ok=True)
             shutil.copy2(old_cfg, _CFG_FILE)
         except Exception:
             pass
@@ -92,7 +146,7 @@ def _migrate_from_keyflip() -> None:
 # ---------------------------------------------------------------------------
 
 _REG_RUN  = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
-_REG_NAME = 'CatFlip'
+_REG_NAME = 'KeyFlip'
 
 
 def _exe_path() -> str:
@@ -244,12 +298,12 @@ def register_hotkey(internal: str) -> None:
             lst.start()
             _hk_listener = lst
             CURRENT_HOTKEY = hk
-            print(f'[CatFlip] hotkey registered: {pynput_hk}')
+            print(f'[KeyFlip] hotkey registered: {pynput_hk}')
             return
         except Exception as exc:
-            print(f'[CatFlip] hotkey "{pynput_hk}" failed: {exc}')
+            print(f'[KeyFlip] hotkey "{pynput_hk}" failed: {exc}')
 
-    print('[CatFlip] WARNING: could not register any hotkey')
+    print('[KeyFlip] WARNING: could not register any hotkey')
 
 # ---------------------------------------------------------------------------
 # Конвертация по хоткею
@@ -429,6 +483,11 @@ class _SettingsBridge:
             _webview_window.hide()
         return False
 
+    def close(self) -> None:
+        self._finish(self.result[0], self._startup_cache)
+        if _webview_window is not None:
+            _webview_window.hide()
+
     def _on_combo(self, combo: 'str | None') -> None:
         if combo is None:   # Esc — отменить попытку, окно остаётся открытым
             return
@@ -493,10 +552,10 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
             bridge._done_evt.wait()
             return bridge.result
         except Exception:
-            logging.exception('[CatFlip] окно настроек недоступно')
+            logging.exception('[KeyFlip] окно настроек недоступно')
             if _tray_icon is not None:
                 try:
-                    _tray_icon.notify('Не удалось открыть окно настроек (WebView2 недоступен).', 'CatFlip')
+                    _tray_icon.notify('Не удалось открыть окно настроек (WebView2 недоступен).', 'KeyFlip')
                 except Exception:
                     pass
             return (current_hotkey, startup_enabled)
@@ -525,7 +584,7 @@ def open_settings(icon: Icon, item) -> None:
                 cfg['hotkey'] = new_hk
                 save_config(cfg)
                 register_hotkey(new_hk)
-                icon.title = f'CatFlip  —  {new_hk}'
+                icon.title = f'KeyFlip  —  {new_hk}'
             else:
                 register_hotkey(CURRENT_HOTKEY)
             icon.update_menu()
@@ -589,10 +648,10 @@ def main() -> None:
     global _tray_icon, _webview_window, _settings_bridge
 
     if sys.platform != 'win32':
-        print('[CatFlip] Windows only.')
+        print('[KeyFlip] Windows only.')
         sys.exit(1)
 
-    _migrate_from_keyflip()
+    _migrate_config()
 
     cfg = load_config()
     hk  = cfg.get('hotkey', DEFAULT_HOTKEY)
@@ -601,12 +660,17 @@ def main() -> None:
     register_hotkey(hk)
 
     _tray_icon = Icon(
-        'CatFlip',
+        'KeyFlip',
         create_icon(),
-        f'CatFlip  —  {CURRENT_HOTKEY}',
+        f'KeyFlip  —  {CURRENT_HOTKEY}',
         menu=Menu(
             MenuItem(lambda item: f'Хоткей: {CURRENT_HOTKEY}', None, enabled=False),
             MenuItem('Настройки…', open_settings),
+            MenuItem(
+                lambda item: f'Обновить до {_update_available[0]}…' if _update_available else '',
+                lambda icon, item: threading.Thread(target=_do_update, daemon=True).start(),
+                visible=lambda item: _update_available is not None,
+            ),
             Menu.SEPARATOR,
             MenuItem('Выйти', lambda icon, _: _quit(icon)),
         ),
@@ -614,10 +678,10 @@ def main() -> None:
 
     _settings_bridge = _SettingsBridge()
     _webview_window = webview.create_window(
-        'CatFlip — настройки',
+        'KeyFlip — настройки',
         _web_path('settings.html'),
         js_api=_settings_bridge,
-        width=340, height=470,
+        width=340, height=360,
         resizable=False, on_top=True, hidden=True,
     )
     _webview_window.events.loaded += _settings_bridge._on_loaded
@@ -625,6 +689,7 @@ def main() -> None:
     _webview_window.events.loaded += lambda: _install_shutdown_override(_webview_window)
 
     _tray_icon.run_detached()
+    threading.Thread(target=_check_for_updates, daemon=True).start()
     webview.start(private_mode=False, storage_path=os.path.join(_CFG_DIR, 'webview'))
 
     if _hk_listener is not None:
