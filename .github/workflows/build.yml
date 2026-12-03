@@ -35,7 +35,7 @@ jobs:
           pyinstaller `
             --onefile `
             --windowed `
-            --name catFlip `
+            --name keyFlip `
             --icon icon.ico `
             --add-data "resources/logo/key-flip-logo.png;resources/logo" `
             --add-data "web/settings.html;web" `
@@ -61,25 +61,24 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: catFlip-installer
-          path: dist/CatFlip-Setup.exe
+          name: keyFlip-installer
+          path: dist/KeyFlip-Setup.exe
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: CatFlip ${{ github.ref_name }}
+          name: KeyFlip ${{ github.ref_name }}
           body: |
-            ## CatFlip ${{ github.ref_name }}
+            ## KeyFlip ${{ github.ref_name }}
 
-            Скачай **`CatFlip-Setup.exe`** и запусти — мастер установит приложение, создаст ярлык и предложит добавить в автозапуск.
+            Скачай **`KeyFlip-Setup.exe`** и запусти — мастер установит приложение, создаст ярлык и предложит добавить в автозапуск.
 
             ### Использование
-            1. Иконка CatFlip появится в системном трее
+            1. Иконка KeyFlip появится в системном трее
             2. Выдели текст в любом приложении
             3. Нажми **Ctrl+Alt+Space** для исправления раскладки
-            4. Правый клик на иконке → «Изменить горячую клавишу…» — чтобы сменить хоткей
-            5. Правый клик → «Запускать с Windows» — чтобы включить/выключить автозапуск
-          files: dist/CatFlip-Setup.exe
+            4. Правый клик на иконке → **Настройки…** — чтобы сменить хоткей или управлять автозапуском
+          files: dist/KeyFlip-Setup.exe
           draft: false
           prerelease: false

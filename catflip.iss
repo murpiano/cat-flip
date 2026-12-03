@@ -1,13 +1,13 @@
 [Setup]
-AppName=CatFlip
+AppName=KeyFlip
 AppVersion={#AppVersion}
 AppPublisher=murpiano
 AppPublisherURL=https://github.com/murpiano/key-flip
 AppSupportURL=https://github.com/murpiano/key-flip/issues
-DefaultDirName={autopf}\CatFlip
-DefaultGroupName=CatFlip
+DefaultDirName={autopf}\KeyFlip
+DefaultGroupName=KeyFlip
 OutputDir=dist
-OutputBaseFilename=CatFlip-Setup
+OutputBaseFilename=KeyFlip-Setup
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\icon.ico
 WizardImageFile=wizard_large.bmp
@@ -26,30 +26,30 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительно:"
-Name: "startup"; Description: "Запускать CatFlip вместе с Windows"; GroupDescription: "Параметры:"
+Name: "startup"; Description: "Запускать KeyFlip вместе с Windows"; GroupDescription: "Параметры:"
 
 [Files]
-Source: "dist\catFlip.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\keyFlip.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\CatFlip"; Filename: "{app}\catFlip.exe"; IconFilename: "{app}\icon.ico"
-Name: "{group}\Удалить CatFlip"; Filename: "{uninstallexe}"
-Name: "{commondesktop}\CatFlip"; Filename: "{app}\catFlip.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+Name: "{group}\KeyFlip"; Filename: "{app}\keyFlip.exe"; IconFilename: "{app}\icon.ico"
+Name: "{group}\Удалить KeyFlip"; Filename: "{uninstallexe}"
+Name: "{commondesktop}\KeyFlip"; Filename: "{app}\keyFlip.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; \
-  ValueType: string; ValueName: "CatFlip"; \
-  ValueData: """{app}\catFlip.exe"""; \
+  ValueType: string; ValueName: "KeyFlip"; \
+  ValueData: """{app}\keyFlip.exe"""; \
   Flags: uninsdeletevalue; Tasks: startup
 
 [UninstallRun]
-Filename: "{cmd}"; Parameters: "/c taskkill /f /im catFlip.exe"; Flags: runhidden
+Filename: "{cmd}"; Parameters: "/c taskkill /f /im keyFlip.exe"; Flags: runhidden
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}"
 
 [Run]
-Filename: "{app}\catFlip.exe"; \
-  Description: "Запустить CatFlip"; \
+Filename: "{app}\keyFlip.exe"; \
+  Description: "Запустить KeyFlip"; \
   Flags: nowait postinstall skipifsilent

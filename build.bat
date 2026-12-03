@@ -1,16 +1,16 @@
 @echo off
 chcp 65001 >nul
-echo [CatFlip] Installing dependencies...
+echo [KeyFlip] Installing dependencies...
 pip install pynput pyperclip pystray Pillow pywebview pyinstaller --quiet
 
-echo [CatFlip] Generating icon...
+echo [KeyFlip] Generating icon...
 python generate_icon.py
 
-echo [CatFlip] Building catFlip.exe...
+echo [KeyFlip] Building keyFlip.exe...
 pyinstaller ^
   --onefile ^
   --windowed ^
-  --name catFlip ^
+  --name keyFlip ^
   --icon icon.ico ^
   --add-data "resources/logo/key-flip-logo.png;resources/logo" ^
   --add-data "web/settings.html;web" ^
@@ -22,19 +22,19 @@ pyinstaller ^
   --collect-all clr_loader ^
   catflip.py
 
-if not exist dist\catFlip.exe (
+if not exist dist\keyFlip.exe (
     echo ERROR: build failed.
     pause
     exit /b 1
 )
 
 echo.
-echo [CatFlip] Building installer...
+echo [KeyFlip] Building installer...
 set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
     %ISCC% /DAppVersion=0.0.0-local catflip.iss
     echo.
-    echo Done: dist\CatFlip-Setup.exe
+    echo Done: dist\KeyFlip-Setup.exe
 ) else (
     echo Inno Setup not found.
     exit /b 1
