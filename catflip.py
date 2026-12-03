@@ -483,18 +483,25 @@ class _SettingsBridge:
             _webview_window.hide()
         return False
 
-    def close(self) -> None:
-        self._finish(self.result[0], self._startup_cache)
-        if _webview_window is not None:
-            _webview_window.hide()
+    def start_capture(self) -> None:
+        """Захват работает только после клика по полю хоткея — иначе любое
+        нажатие в открытом окне настроек переписывало бы комбинацию."""
+        if self._capture_stop is not None and not self._capture_stop.is_set():
+            return
+        stop_evt = threading.Event()
+        self._capture_stop = stop_evt
+        threading.Thread(target=_capture_loop,
+                         args=(self._on_combo, stop_evt), daemon=True).start()
 
     def _on_combo(self, combo: 'str | None') -> None:
-        if combo is None:   # Esc — отменить попытку, окно остаётся открытым
-            return
-        self.result = (combo, self._startup_cache)
+        if self._capture_stop is not None:
+            self._capture_stop.set()
+        if combo is not None:
+            self.result = (combo, self._startup_cache)
+        shown = self.result[0]
         if _webview_window is not None:
             try:
-                _webview_window.evaluate_js(f'setHotkeyPreview({json.dumps(combo)})')
+                _webview_window.evaluate_js(f'setHotkeyPreview({json.dumps(shown)})')
             except Exception:
                 pass
 
@@ -537,10 +544,7 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
         bridge.result = (current_hotkey, startup_enabled)
         bridge._startup_cache = startup_enabled
         bridge._done_evt = threading.Event()
-
-        stop_evt = threading.Event()
-        bridge._capture_stop = stop_evt
-        threading.Thread(target=_capture_loop, args=(bridge._on_combo, stop_evt), daemon=True).start()
+        bridge._capture_stop = None
 
         try:
             loaded = bridge._loaded_evt.wait(timeout=10)
@@ -560,7 +564,8 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
                     pass
             return (current_hotkey, startup_enabled)
         finally:
-            stop_evt.set()
+            if bridge._capture_stop is not None:
+                bridge._capture_stop.set()
     finally:
         _settings_lock.release()
 
@@ -681,7 +686,7 @@ def main() -> None:
         'KeyFlip — настройки',
         _web_path('settings.html'),
         js_api=_settings_bridge,
-        width=340, height=360,
+        width=340, height=330,
         resizable=False, on_top=True, hidden=True,
     )
     _webview_window.events.loaded += _settings_bridge._on_loaded
