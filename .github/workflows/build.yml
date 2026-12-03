@@ -58,12 +58,6 @@ jobs:
           & $iscc /DAppVersion="${{ steps.version.outputs.ver }}" catflip.iss
         shell: pwsh
 
-      - name: Upload exe artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: catFlip-exe
-          path: dist/catFlip.exe
-
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -78,11 +72,7 @@ jobs:
           body: |
             ## CatFlip ${{ github.ref_name }}
 
-            ### Установка (рекомендуется)
             Скачай **`CatFlip-Setup.exe`** и запусти — мастер установит приложение, создаст ярлык и предложит добавить в автозапуск.
-
-            ### Portable (без установки)
-            Скачай **`catFlip.exe`** и запусти напрямую из любой папки.
 
             ### Использование
             1. Иконка CatFlip появится в системном трее
@@ -90,8 +80,6 @@ jobs:
             3. Нажми **Ctrl+Shift+\\** для исправления раскладки
             4. Правый клик на иконке → «Изменить горячую клавишу…» — чтобы сменить хоткей
             5. Правый клик → «Запускать с Windows» — чтобы включить/выключить автозапуск
-          files: |
-            dist/CatFlip-Setup.exe
-            dist/catFlip.exe
+          files: dist/CatFlip-Setup.exe
           draft: false
           prerelease: false
