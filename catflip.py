@@ -56,7 +56,7 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.7.1'
+APP_VERSION = '2.8.0'
 
 
 def _version_gt(a: str, b: str) -> bool:
@@ -686,7 +686,7 @@ def main() -> None:
         'KeyFlip — настройки',
         _web_path('settings.html'),
         js_api=_settings_bridge,
-        width=340, height=330,
+        width=340, height=400,
         resizable=False, on_top=True, hidden=True,
     )
     _webview_window.events.loaded += _settings_bridge._on_loaded
