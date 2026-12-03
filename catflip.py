@@ -7,6 +7,7 @@ import os
 import time
 import threading
 import ctypes
+import ctypes.wintypes
 import logging
 import winreg
 
@@ -56,7 +57,7 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.8.2'
+APP_VERSION = '2.8.3'
 
 
 _MUTEX_NAME = 'KeyFlipSingleInstance'
@@ -552,6 +553,28 @@ def _install_shutdown_override(window: 'webview.Window') -> None:
         pass
 
 
+def _center_window(window: 'webview.Window') -> None:
+    """Окно создаётся скрытым, и в этом случае pywebview его не центрирует —
+    ставим сами по рабочей области (она без панели задач), по фактическим
+    размерам окна, поэтому масштаб DPI учитывается автоматически."""
+    SPI_GETWORKAREA = 0x0030
+    SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
+    try:
+        hwnd = int(window.native.Handle)
+        rect = ctypes.wintypes.RECT()
+        area = ctypes.wintypes.RECT()
+        if not _u32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        if not _u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0):
+            return
+        x = area.left + (area.right - area.left - (rect.right - rect.left)) // 2
+        y = area.top + (area.bottom - area.top - (rect.bottom - rect.top)) // 2
+        _u32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+    except Exception:
+        pass
+
+
 def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool]':
     bridge = _settings_bridge
     window = _webview_window
@@ -561,6 +584,7 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
         # Окно уже открыто — просто показать его поверх, не трогая
         # уже идущий захват хоткея и его bridge.
         try:
+            _center_window(window)
             window.show()
         except Exception:
             pass
@@ -578,6 +602,7 @@ def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[s
                 raise TimeoutError('окно настроек не загрузилось за 10с')
             window.evaluate_js(f'setHotkeyPreview({json.dumps(current_hotkey)})')
             window.evaluate_js(f'setStartupChecked({json.dumps(startup_enabled)})')
+            _center_window(window)
             window.show()
             bridge._done_evt.wait()
             return bridge.result
