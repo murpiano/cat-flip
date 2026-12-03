@@ -57,7 +57,7 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.8.3'
+APP_VERSION = '2.8.4'
 
 
 _MUTEX_NAME = 'KeyFlipSingleInstance'
@@ -560,7 +560,9 @@ def _center_window(window: 'webview.Window') -> None:
     SPI_GETWORKAREA = 0x0030
     SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
     try:
-        hwnd = int(window.native.Handle)
+        # IntPtr из pythonnet не принимается int() — нужен ToInt64.
+        handle = window.native.Handle
+        hwnd = handle.ToInt64() if hasattr(handle, 'ToInt64') else int(handle)
         rect = ctypes.wintypes.RECT()
         area = ctypes.wintypes.RECT()
         if not _u32.GetWindowRect(hwnd, ctypes.byref(rect)):
