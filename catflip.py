@@ -56,7 +56,7 @@ _LOG      = os.path.join(_CFG_DIR, 'keyflip.log')
 DEFAULT_HOTKEY  = 'ctrl+alt+space'
 FALLBACK_HOTKEY = 'ctrl+shift+f9'
 
-APP_VERSION = '2.7.0'
+APP_VERSION = '2.7.1'
 
 
 def _version_gt(a: str, b: str) -> bool:
