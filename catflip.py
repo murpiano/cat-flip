@@ -7,9 +7,11 @@ import os
 import time
 import threading
 import ctypes
+import logging
 import winreg
 
 import pyperclip
+import webview
 from pynput import keyboard as _kb
 from pystray import Icon, Menu, MenuItem
 from PIL import Image, ImageDraw, ImageFont
@@ -378,121 +380,130 @@ def _capture_loop(update_cb, stop_evt: threading.Event) -> None:
         lst.stop()
 
 # ---------------------------------------------------------------------------
-# Окно настроек: горячая клавиша + автозапуск
+# Окно настроек: горячая клавиша + автозапуск (WebView2 через pywebview)
 # ---------------------------------------------------------------------------
 
-def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool]':
-    import tkinter as tk
-    from tkinter import ttk
-    from PIL import ImageTk
+def _web_path(name: str) -> str:
+    if getattr(sys, 'frozen', False):
+        return os.path.join(sys._MEIPASS, 'web', name)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web', name)
 
-    # Токены дизайна — тёмно-синяя палитра в духе иконки в трее (чёрный круг, яркие синие стрелки)
-    COL_BG      = '#101a2c'
-    COL_BORDER  = '#293b58'
-    COL_TEXT    = '#eef2f8'
-    COL_SUBTEXT = '#8a98b8'
-    COL_ACCENT  = '#1b9cf0'
-    COL_WHITE   = '#ffffff'
-    COL_PANEL   = '#1a2740'
 
-    result    = [(current_hotkey, startup_enabled)]
-    previewed = [current_hotkey]
-    stop_evt  = threading.Event()
-    _imgs     = []  # хранить ссылки на PhotoImage, иначе сборщик мусора их уничтожит
+class _SettingsBridge:
+    """js_api окна настроек; переиспользуется между открытиями окна —
+    оно одно, persistent, создаётся один раз в main()."""
 
-    root = tk.Tk()
-    root.withdraw()
-    root.title('CatFlip — настройки')
-    root.resizable(False, False)
-    root.attributes('-topmost', True)
-    root.configure(bg=COL_BG)
+    def __init__(self) -> None:
+        self.result: 'tuple[str, bool]' = (DEFAULT_HOTKEY, False)
+        self._startup_cache = False
+        self._loaded_evt = threading.Event()
+        self._done_evt = threading.Event()
+        self._capture_stop: 'threading.Event | None' = None
+        self.quitting = False
 
-    icon_path = _resource_path('cat-flip-logo.png')
-    _logo = Image.open(icon_path).convert('RGBA') if os.path.exists(icon_path) else None
-    if _logo is not None:
-        _win_icon = ImageTk.PhotoImage(_logo.resize((32, 32), Image.LANCZOS))
-        _imgs.append(_win_icon)
-        root.iconphoto(True, _win_icon)
+    def get_startup(self) -> bool:
+        return is_startup_enabled()
 
-    style = ttk.Style(root)
-    style.theme_use('clam')
+    def set_startup(self, enabled: bool) -> None:
+        set_startup(enabled)
+        self._startup_cache = enabled
 
-    style.configure('CF.TCheckbutton', background=COL_BG, foreground=COL_TEXT,
-                    font=('Segoe UI', 10), indicatormargin=6, indicatorsize=15)
-    style.map('CF.TCheckbutton',
-              background=[('active', COL_BG)],
-              indicatorcolor=[('selected', COL_ACCENT), ('!selected', COL_WHITE)],
-              bordercolor=[('!disabled', COL_BORDER)])
+    def _finish(self, hotkey: str, startup: bool) -> None:
+        self.result = (hotkey, startup)
+        if self._capture_stop is not None:
+            self._capture_stop.set()
+        self._done_evt.set()
 
-    fr = tk.Frame(root, bg=COL_BG, padx=28, pady=22)
-    fr.pack()
+    def _on_loaded(self) -> None:
+        self._loaded_evt.set()
 
-    def _hline(row):
-        tk.Frame(fr, bg=COL_BORDER, height=1, bd=0, highlightthickness=0
-                 ).grid(row=row, column=0, columnspan=2, sticky='ew', pady=10)
+    def _on_closing(self) -> bool:
+        # Во время реального выхода/завершения работы Windows крестик должен
+        # закрыть окно, а не отменять закрытие (иначе блокируется shutdown/
+        # logoff — см. финальное ревью). При обычном клике на крестик окно
+        # persistent — просто прячется.
+        if self.quitting:
+            return True
+        self._finish(self.result[0], self._startup_cache)
+        if _webview_window is not None:
+            _webview_window.hide()
+        return False
 
-    # --- Горячая клавиша ---
-    tk.Label(fr, text='Горячая клавиша', bg=COL_BG, fg=COL_TEXT,
-             font=('Segoe UI Semibold', 10)).grid(row=2, column=0, columnspan=2, sticky='w', pady=(4, 2))
-    tk.Label(fr, text='Нажмите новое сочетание, чтобы изменить', bg=COL_BG, fg=COL_SUBTEXT,
-             font=('Segoe UI', 9)).grid(row=3, column=0, columnspan=2, sticky='w', pady=(0, 12))
-
-    KEY_W, KEY_H = 272, 54
-    keycap = tk.Canvas(fr, width=KEY_W, height=KEY_H, bg=COL_BG, bd=0, highlightthickness=0)
-    keycap.grid(row=4, column=0, columnspan=2, pady=(0, 4))
-
-    def _rounded_rect(canvas, x1, y1, x2, y2, r, **kw):
-        pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
-               x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
-               x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-        return canvas.create_polygon(pts, smooth=True, **kw)
-
-    def _draw_keycap(text):
-        # стилизовано под физическую клавишу клавиатуры — к месту для приложения,
-        # которое чинит именно раскладку клавиатуры
-        keycap.delete('all')
-        _rounded_rect(keycap, 5, 7, KEY_W - 3, KEY_H - 1, 12, fill=COL_BORDER, outline='')
-        _rounded_rect(keycap, 2, 2, KEY_W - 6, KEY_H - 6, 12, fill=COL_PANEL, outline=COL_ACCENT, width=2)
-        keycap.create_text((KEY_W - 4) // 2, (KEY_H - 4) // 2, text=text,
-                            font=('Consolas', 13, 'bold'), fill=COL_ACCENT)
-
-    cap_var = tk.StringVar(value=current_hotkey)
-    _draw_keycap(cap_var.get())
-
-    _hline(row=5)
-
-    startup_var = tk.BooleanVar(value=startup_enabled)
-    ttk.Checkbutton(fr, text='Запускать вместе с Windows', variable=startup_var,
-                    style='CF.TCheckbutton').grid(row=6, column=0, columnspan=2, sticky='w', pady=(6, 4))
-
-    def _finish():
-        stop_evt.set()
-        result[0] = (previewed[0], startup_var.get())
-        root.destroy()
-
-    def _update(combo):
+    def _on_combo(self, combo: 'str | None') -> None:
         if combo is None:   # Esc — отменить попытку, окно остаётся открытым
             return
-        previewed[0] = combo
-        root.after(0, lambda: (cap_var.set(combo), _draw_keycap(combo)))
+        self.result = (combo, self._startup_cache)
+        if _webview_window is not None:
+            try:
+                _webview_window.evaluate_js(f'setHotkeyPreview({json.dumps(combo)})')
+            except Exception:
+                pass
 
-    threading.Thread(target=_capture_loop, args=(_update, stop_evt), daemon=True).start()
 
-    root.protocol('WM_DELETE_WINDOW', _finish)
+_webview_window: 'webview.Window | None' = None
+_settings_bridge: '_SettingsBridge | None' = None
+_settings_lock = threading.Lock()
 
-    # Фирменная подпись murpiano — динамическая, фиксированный палитра/ссылка, см. BRAND.md
-    from murpiano_signature import MurpianoSignature
-    _hline(row=7)
-    sig = MurpianoSignature(fr, bg=COL_BG)
-    sig.grid(row=8, column=0, columnspan=2, pady=(2, 2))
 
-    root.update_idletasks()
-    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-    rw, rh = root.winfo_reqwidth(), root.winfo_reqheight()
-    root.geometry(f'+{(sw - rw) // 2}+{(sh - rh) // 2}')
-    root.deiconify()
-    root.mainloop()
-    return result[0]
+def _install_shutdown_override(window: 'webview.Window') -> None:
+    """Позволяет Windows закрыть скрытое окно при shutdown/logoff, даже
+    если наш closing-обработчик (persistent-окно) обычно отменяет закрытие."""
+    try:
+        from System.Windows.Forms import CloseReason
+
+        def _on_form_closing(sender, args):
+            if args.CloseReason != CloseReason.UserClosing:
+                args.Cancel = False
+
+        window.native.FormClosing += _on_form_closing
+    except Exception:
+        pass
+
+
+def _run_settings_dialog(current_hotkey: str, startup_enabled: bool) -> 'tuple[str, bool]':
+    bridge = _settings_bridge
+    window = _webview_window
+    assert bridge is not None and window is not None
+
+    if not _settings_lock.acquire(blocking=False):
+        # Окно уже открыто — просто показать его поверх, не трогая
+        # уже идущий захват хоткея и его bridge.
+        try:
+            window.show()
+        except Exception:
+            pass
+        return (current_hotkey, startup_enabled)
+
+    try:
+        bridge.result = (current_hotkey, startup_enabled)
+        bridge._startup_cache = startup_enabled
+        bridge._done_evt = threading.Event()
+
+        stop_evt = threading.Event()
+        bridge._capture_stop = stop_evt
+        threading.Thread(target=_capture_loop, args=(bridge._on_combo, stop_evt), daemon=True).start()
+
+        try:
+            loaded = bridge._loaded_evt.wait(timeout=10)
+            if not loaded:
+                raise TimeoutError('окно настроек не загрузилось за 10с')
+            window.evaluate_js(f'setHotkeyPreview({json.dumps(current_hotkey)})')
+            window.evaluate_js(f'setStartupChecked({json.dumps(startup_enabled)})')
+            window.show()
+            bridge._done_evt.wait()
+            return bridge.result
+        except Exception:
+            logging.exception('[CatFlip] окно настроек недоступно')
+            if _tray_icon is not None:
+                try:
+                    _tray_icon.notify('Не удалось открыть окно настроек (WebView2 недоступен).', 'CatFlip')
+                except Exception:
+                    pass
+            return (current_hotkey, startup_enabled)
+        finally:
+            stop_evt.set()
+    finally:
+        _settings_lock.release()
 
 
 def open_settings(icon: Icon, item) -> None:
@@ -505,18 +516,22 @@ def open_settings(icon: Icon, item) -> None:
                 pass
             _hk_listener = None
 
-        new_hk, startup_enabled = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
-        set_startup(startup_enabled)
+        try:
+            new_hk, startup_enabled = _run_settings_dialog(CURRENT_HOTKEY, is_startup_enabled())
+            set_startup(startup_enabled)
 
-        if new_hk and new_hk != CURRENT_HOTKEY:
-            cfg = load_config()
-            cfg['hotkey'] = new_hk
-            save_config(cfg)
-            register_hotkey(new_hk)
-            icon.title = f'CatFlip  —  {new_hk}'
-        else:
-            register_hotkey(CURRENT_HOTKEY)
-        icon.update_menu()
+            if new_hk and new_hk != CURRENT_HOTKEY:
+                cfg = load_config()
+                cfg['hotkey'] = new_hk
+                save_config(cfg)
+                register_hotkey(new_hk)
+                icon.title = f'CatFlip  —  {new_hk}'
+            else:
+                register_hotkey(CURRENT_HOTKEY)
+            icon.update_menu()
+        finally:
+            if _hk_listener is None:
+                register_hotkey(CURRENT_HOTKEY)
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -555,8 +570,23 @@ def create_icon() -> Image.Image:
 _tray_icon: 'Icon | None' = None
 
 
+def _quit(icon: Icon) -> None:
+    icon.visible = False   # NIM_DELETE сразу, а не в конце _mainloop после icon.stop()
+    icon.stop()
+    if _hk_listener is not None:
+        try:
+            _hk_listener.stop()
+        except Exception:
+            pass
+    if _settings_bridge is not None:
+        _settings_bridge.quitting = True
+    if _webview_window is not None:
+        _webview_window.destroy()
+    os._exit(0)
+
+
 def main() -> None:
-    global _tray_icon
+    global _tray_icon, _webview_window, _settings_bridge
 
     if sys.platform != 'win32':
         print('[CatFlip] Windows only.')
@@ -578,11 +608,24 @@ def main() -> None:
             MenuItem(lambda item: f'Хоткей: {CURRENT_HOTKEY}', None, enabled=False),
             MenuItem('Настройки…', open_settings),
             Menu.SEPARATOR,
-            MenuItem('Выйти', lambda icon, _: icon.stop()),
+            MenuItem('Выйти', lambda icon, _: _quit(icon)),
         ),
     )
 
-    _tray_icon.run()
+    _settings_bridge = _SettingsBridge()
+    _webview_window = webview.create_window(
+        'CatFlip — настройки',
+        _web_path('settings.html'),
+        js_api=_settings_bridge,
+        width=340, height=470,
+        resizable=False, on_top=True, hidden=True,
+    )
+    _webview_window.events.loaded += _settings_bridge._on_loaded
+    _webview_window.events.closing += _settings_bridge._on_closing
+    _webview_window.events.loaded += lambda: _install_shutdown_override(_webview_window)
+
+    _tray_icon.run_detached()
+    webview.start(private_mode=False, storage_path=os.path.join(_CFG_DIR, 'webview'))
 
     if _hk_listener is not None:
         try:
