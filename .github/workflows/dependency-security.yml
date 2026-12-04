@@ -1,0 +1,39 @@
+name: Dependency security
+
+# Dependabot already scans continuously; the scheduled run here is what
+# surfaces a newly published advisory against an already-installed
+# dependency when there are no new commits. Runs on pull requests, not on
+# every push to main, so an unrelated push does not start failing because
+# an advisory was published after the last merge.
+
+on:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      # pip-audit has no severity threshold (PyPI advisories often carry no
+      # severity at all), so unlike `npm audit --audit-level=high` this is
+      # all-or-nothing: any known advisory against a pinned floor fails the
+      # job. requirements.txt declares minimums, not a lockfile, so this
+      # audits the resolved set installed from it.
+      - name: Audit dependencies
+        run: pip-audit --requirement requirements.txt --strict
