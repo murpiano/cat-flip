@@ -8,8 +8,20 @@ name: agent-trace-check
 # local state -- wire it as a REQUIRED status check in branch protection
 # so a PR containing a match literally cannot be merged. See
 # skills/repo-cleanup/policy.md for the full rule.
+#
+# Copy this file as-is; nothing in it needs adapting per project. The
+# default branch is read from the event payload, not hardcoded.
+#
+# NOTE on committing it the first time: this file's own pattern list is
+# itself a wall of agent names, so the local pre-commit hook will flag it.
+# That is the one legitimate false positive -- commit it with --no-verify.
+# The workflow excludes itself from its own diff scan (see below), so CI
+# does not repeat the same false positive.
 
 on:
+  # branches: '**' and not tag pushes -- on a tag push github.event.before
+  # is empty, so the range would fall back to the whole history and re-scan
+  # commits that already passed on their own push.
   push:
     branches:
       - '**'
@@ -32,6 +44,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -uo pipefail
           export LC_ALL=C.UTF-8
@@ -40,9 +53,12 @@ jobs:
 
           base="$BASE_SHA"
           head="$HEAD_SHA"
+          # A first push of a new branch has no usable before-SHA. Prefer the
+          # merge-base with the default branch, so only this branch's own
+          # commits are scanned; the root commit is the last resort.
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
              || ! git cat-file -e "$base" 2>/dev/null; then
-            base=$(git merge-base "$head" origin/main 2>/dev/null \
+            base=$(git merge-base "$head" "origin/${DEFAULT_BRANCH:-main}" 2>/dev/null \
                    || git rev-list --max-parents=0 "$head" | tail -1)
           fi
 
@@ -55,6 +71,8 @@ jobs:
             failed=1
           fi
 
+          # This workflow's own pattern list would match itself on the commit
+          # that adds or edits it, so it is excluded from the diff scan.
           diff_hits=$(git diff "$base" "$head" -- . ':!package-lock.json' ':!yarn.lock' \
             ':!pnpm-lock.yaml' ':!bun.lockb' ':!.github/workflows/agent-trace-check.yml' \
             | grep -inE "$TEXT" || true)
